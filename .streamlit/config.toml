@@ -1,6 +1,6 @@
 [server]
 headless = true
-fileWatcherType = "none"
+fileWatcherType = "poll"
 
 [browser]
 gatherUsageStats = false
