@@ -57,7 +57,12 @@ def _login(users: list[dict]) -> None:
         submitted = st.form_submit_button("Sign in", type="primary")
     if not submitted:
         return
-    user = authenticate(email, password, users)
+    email_text = (email or "").strip()
+    password_text = password or ""
+    if not email_text or not password_text:
+        st.warning("Enter your email and password.")
+        return
+    user = authenticate(email_text, password_text, users)
     if user is None:
         st.error("Email or password is incorrect.")
         return
@@ -121,14 +126,7 @@ def _style() -> None:
     st.markdown(
         """
         <style>
-        .block-container {padding-top: 1.3rem; padding-bottom: 3rem;}
-        h1 {font-weight: 640; letter-spacing: -0.03em;}
-        div[data-testid="stMetric"] {
-            background: #fffdf9;
-            border: 1px solid #e6dfd4;
-            border-radius: 12px;
-            padding: 0.55rem 0.75rem 0.2rem;
-        }
+        .block-container {padding-top: 0.6rem; padding-bottom: 2rem;}
         </style>
         """,
         unsafe_allow_html=True,
@@ -151,26 +149,23 @@ def main() -> None:
     live = live_leads(model)
     people_count = len(model["people"])
     archive_count = sum(1 for row in model["drops"] if row["active"])
-    title, who = st.columns([4, 1.4])
+    role = (user.get("role") or "sales").capitalize()
+    title, who, refresh, leave = st.columns([3.2, 1.6, 0.8, 0.8], vertical_alignment="center")
     with title:
-        st.markdown("# Weevr Lead Desk")
-        st.caption("Study Radar leads for Weevr and Arachne. Work details only. Edits save immediately for both of you.")
+        st.markdown("### Weevr Lead Desk")
     with who:
-        role = (user.get("role") or "sales").capitalize()
-        st.markdown(f"**{user['name']}**")
-        st.caption(role)
-        left, right = st.columns(2)
-        with left:
-            if st.button("Refresh"):
-                for key in list(st.session_state.keys()):
-                    if str(key).startswith("edit-"):
-                        del st.session_state[key]
-                st.rerun()
-        with right:
-            if st.button("Log out"):
-                for key in ("user", "last_seen"):
-                    st.session_state.pop(key, None)
-                st.rerun()
+        st.caption(f"{user['name']} · {role}")
+    with refresh:
+        if st.button("Refresh", width="stretch"):
+            for key in list(st.session_state.keys()):
+                if str(key).startswith("edit-") or str(key).startswith("card-live-"):
+                    del st.session_state[key]
+            st.rerun()
+    with leave:
+        if st.button("Log out", width="stretch"):
+            for key in ("user", "last_seen"):
+                st.session_state.pop(key, None)
+            st.rerun()
     pending = st.session_state.pop("pending_nav", None)
     if pending in MAIN_VIEWS + MORE_VIEWS:
         st.session_state.view = pending
@@ -225,7 +220,7 @@ def main() -> None:
         "Audit": "Audit",
     }
     if view in more_labels:
-        st.caption(f"More · {more_labels[view]}")
+        st.caption(more_labels[view])
     if not model["leads"]:
         st.info(
             "No Study Radar data yet. On a machine that can reach Postgres, run "

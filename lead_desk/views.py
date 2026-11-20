@@ -28,7 +28,8 @@ from lead_desk.logic import (
     stage_label,
 )
 from lead_desk.model import filter_leads, how_often, live_leads
-from lead_desk.queries import audit_for_series, fetch_all
+from lead_desk.queue import COMPACT_RESEARCH_COLUMNS
+from lead_desk.queries import audit_for_series, recent_audit
 
 EDIT_FIELDS = ("stage", "owner", "notes", "contacted", "replied", "meeting", "outcome")
 
@@ -441,25 +442,29 @@ def _filter_widgets(model: dict) -> dict:
     for tier in sorted({lead["tier_label"] for lead in model["leads"]}):
         if tier not in tiers:
             tiers.append(tier)
-    c1, c2, c3, c4 = st.columns(4)
-    with c1:
-        firm = st.selectbox("Firm", firms, key="firm")
-    with c2:
-        tier = st.selectbox("Tier", tiers, key="tier")
-    with c3:
-        practice = st.selectbox("Practice", practices, key="practice")
-    with c4:
-        region = st.selectbox("Region", regions, key="region")
-    d1, d2, d3, d4 = st.columns(4)
-    with d1:
-        status = st.selectbox("Status", statuses, key="status")
-    with d2:
-        business = st.selectbox("Business", BUSINESSES, key="business")
-    with d3:
+    search_col, business_col, toggle_col = st.columns([3, 1.2, 1.2], vertical_alignment="bottom")
+    with search_col:
         query = st.text_input("Search", placeholder="Series, firm, finding, person", key="query")
-    with d4:
-        st.write("")
+    with business_col:
+        business = st.selectbox("Business", BUSINESSES, key="business")
+    with toggle_col:
         all_cols = st.toggle("Show all columns", key="all_cols")
+    hidden = sum(
+        1
+        for key in ("firm", "tier", "practice", "region", "status")
+        if st.session_state.get(key, "All") not in ("All", None)
+    )
+    with st.expander(f"Filters ({hidden})" if hidden else "Filters"):
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            firm = st.selectbox("Firm", firms, key="firm")
+        with c2:
+            tier = st.selectbox("Tier", tiers, key="tier")
+        with c3:
+            practice = st.selectbox("Practice", practices, key="practice")
+        with c4:
+            region = st.selectbox("Region", regions, key="region")
+        status = st.selectbox("Status", statuses, key="status")
     return {
         "firm": firm,
         "tier": tier,
@@ -473,15 +478,17 @@ def _filter_widgets(model: dict) -> dict:
 
 
 def render_leads(model: dict) -> None:
+    if st.session_state.pop("clear_research_filters", False):
+        for key in ("firm", "tier", "practice", "region", "status"):
+            st.session_state[key] = "All"
+        st.session_state["query"] = ""
     live = live_leads(model)
     filters = _filter_widgets(model)
     business = filters["business"]
     chosen = filter_leads(live, **{key: filters[key] for key in ("firm", "tier", "practice", "region", "status", "business", "query")})
     st.caption(
         f"{len(chosen)} of {len(live)} live series "
-        f"({sum(1 for row in model['drops'] if row['active'])} in Archive). "
-        "Business changes the contact, the draft, and the pipeline row. "
-        "Weevr prefers A, then B, C, D. Arachne prefers B, then D, A, C."
+        f"({sum(1 for row in model['drops'] if row['active'])} in Archive)."
     )
     selected = st.session_state.get("selected_series_id")
     match = next((lead for lead in live if lead["series_id"] == selected), None)
@@ -489,63 +496,50 @@ def render_leads(model: dict) -> None:
         render_detail(match, business, model)
     if not chosen:
         st.info("No leads match these filters.")
+        if st.button("Clear filters", key="clear-research-filters"):
+            st.session_state.clear_research_filters = True
+            st.rerun()
         return
     if filters["all_cols"]:
         records = lead_records(chosen, business)
-        show = pd.DataFrame(records)[
-            [
-                "Company",
-                "Series",
-                "Practice",
-                "Region",
-                "Tier",
-                "Repeatable",
-                "New in 2026",
-                "How often",
-                "Last edition",
-                "Next expected",
-                "Confidence",
-                "Status",
-                "Sample",
-                "Sample note",
-                "Key finding",
-                "Edition",
-                "Cuts missing",
-                "Contact",
-                "Title",
-                "Group",
-                "Contact stage",
-                "Authors",
-                "Pipeline",
-                "Link",
-            ]
-        ]
+        front = list(COMPACT_RESEARCH_COLUMNS)
+        rest = [name for name in records[0] if name not in front] if records else []
+        show = pd.DataFrame(records)[front + rest]
     else:
         show = pd.DataFrame(
             [
                 {
                     "Company": lead["company"],
                     "Series": lead["name"],
-                    "Tier": lead["tier_label"],
-                    "Practice": lead["practice"],
-                    "Region": lead["region"],
-                    "Next expected": format_date(lead["next_p"], lead["next_p_precision"]),
-                    "Confidence": lead["confidence"],
-                    "Sample": sample_text(lead["study"]),
-                    f"Contact ({business})": _contact_line(lead["contacts"][business]),
-                    "Group": group_label(lead["contacts"][business].get("contact_group")) if lead["contacts"][business] else "",
+                    "Contact": _contact_line(lead["contacts"][business]),
                     "Contact stage": _stage_cell(lead, business),
                     "Pipeline": lead["pipeline"][business]["stage"],
+                    "Next expected": format_date(lead["next_p"], lead["next_p_precision"]),
+                    "Tier": lead["tier_label"],
                 }
                 for lead in chosen
             ]
-        )
+        )[list(COMPACT_RESEARCH_COLUMNS)]
     event = st.dataframe(
         show,
         hide_index=True,
         width="stretch",
         on_select="rerun",
         selection_mode="single-row",
+        column_config={
+            name: st.column_config.Column(
+                name,
+                pinned=name in {"Company", "Contact stage"},
+                width=(
+                    190
+                    if name == "Contact stage"
+                    else "small"
+                    if name in {"Tier", "Pipeline", "Next expected"}
+                    else "medium"
+                ),
+            )
+            for name in show.columns
+        },
         key=f"leads-table-{int(filters['all_cols'])}-{st.session_state.get('leads_generation', 0)}",
     )
     picked = _selected_rows(event)
@@ -860,15 +854,7 @@ def render_exports(model: dict) -> None:
 def render_audit() -> None:
     st.caption("Every stage change, pipeline edit, drop, and draft save is listed here with the person who made it.")
     with get_engine().connect() as conn:
-        rows = fetch_all(
-            conn,
-            """
-            SELECT changed_at, actor_name, actor_email, entity_type, entity_id, field, old_value, new_value
-            FROM audit_log
-            ORDER BY changed_at DESC, audit_id DESC
-            LIMIT 300
-            """,
-        )
+        rows = recent_audit(conn)
     if not rows:
         st.info("No edits yet.")
         return
@@ -876,7 +862,7 @@ def render_audit() -> None:
         pd.DataFrame(
             [
                 {
-                    "When": row["changed_at"],
+                    "When": row["changed_at"] or "",
                     "Who": row["actor_name"] or row["actor_email"],
                     "Record": row["entity_type"],
                     "Field": row["field"],
@@ -888,4 +874,5 @@ def render_audit() -> None:
         ),
         hide_index=True,
         width="stretch",
+        key=f"audit-table-{st.session_state.get('audit_nonce', 0)}",
     )
