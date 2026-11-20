@@ -2,76 +2,30 @@
 
 from __future__ import annotations
 
-import html
 import json
 from datetime import date, timedelta
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 from lead_desk.actions import apply_outreach_touch, clear_snooze, save_linkedin_draft, snooze_outreach
 from lead_desk.db import get_engine
 from lead_desk.logic import CONTACT_STAGES, format_date, linkedin_href, stage_label
-from lead_desk.queue import build_queue, filter_cards, followups_due, is_snoozed, next_step_text
-
-TOUCHES = (
-    ("linkedin_sent", "Mark LinkedIn sent", "primary"),
-    ("connected", "Connected", "secondary"),
-    ("followed_up", "Followed up", "secondary"),
-    ("replied", "Replied", "secondary"),
-    ("meeting", "Meeting", "secondary"),
+from lead_desk.queue import (
+    build_queue,
+    compact_hook,
+    default_open_key,
+    filter_cards,
+    followups_due,
+    is_snoozed,
+    next_step_text,
+    other_actions,
+    primary_action,
+    row_label,
 )
 
 
 def _user() -> dict:
     return st.session_state["user"]
-
-
-def _ladder(stage: int) -> str:
-    parts = []
-    for index, label in enumerate(CONTACT_STAGES):
-        if index == stage:
-            style = "border:1px solid #0F5C5A;background:#E7F0EF;color:#1F1A17;font-weight:650;"
-        elif index < stage:
-            style = "border:1px solid #E7E1D6;background:#F6F3EE;color:#1F1A17;"
-        else:
-            style = "border:1px solid #E7E1D6;background:transparent;color:#8a8178;"
-        parts.append(
-            f'<span style="display:inline-block;margin:0 6px 6px 0;padding:3px 10px;border-radius:999px;{style}">'
-            f"{index} {html.escape(label)}</span>"
-        )
-    return "".join(parts)
-
-
-def _linkedin_link(url: str | None) -> None:
-    href = linkedin_href(url)
-    if not href:
-        st.caption("No LinkedIn URL")
-        return
-    safe = html.escape(href, quote=True)
-    st.markdown(
-        f'<a href="{safe}" target="_blank" rel="noopener noreferrer" '
-        'style="display:inline-block;padding:0.4rem 0.9rem;border-radius:8px;'
-        'background:#0F5C5A;color:#ffffff;text-decoration:none;font-weight:600;">LinkedIn</a>',
-        unsafe_allow_html=True,
-    )
-
-
-def _copy_button(text: str) -> None:
-    payload = json.dumps(text).replace("<", "\\u003c")
-    components.html(
-        f"""
-        <button id="copy" style="padding:6px 12px;border-radius:8px;border:1px solid #0F5C5A;background:#fffdf9;color:#0F5C5A;font-weight:600;cursor:pointer;">
-          Copy
-        </button>
-        <script>
-        const text = {payload};
-        const btn = document.getElementById("copy");
-        btn.onclick = () => navigator.clipboard.writeText(text).then(() => {{ btn.textContent = "Copied"; }});
-        </script>
-        """,
-        height=46,
-    )
 
 
 def _identity(card: dict) -> dict:
@@ -84,6 +38,19 @@ def _identity(card: dict) -> dict:
     }
 
 
+def _live(card: dict) -> dict:
+    overlay = st.session_state.get(f"card-live-{card['key']}") or {}
+    merged = dict(card)
+    merged.update(overlay)
+    return merged
+
+
+def _remember(card: dict, **fields) -> None:
+    current = dict(st.session_state.get(f"card-live-{card['key']}") or {})
+    current.update(fields)
+    st.session_state[f"card-live-{card['key']}"] = current
+
+
 def _persist_draft(conn, card: dict, text: str) -> None:
     if card["draft_source"] == "edit":
         if text == (card["draft"] or ""):
@@ -91,6 +58,70 @@ def _persist_draft(conn, card: dict, text: str) -> None:
     elif text == (card["radar_note"] or ""):
         return
     save_linkedin_draft(conn, _user(), draft=text, **_identity(card))
+    _remember(card, draft=text, draft_source="edit")
+
+
+def _copy_draft(text: str, key: str) -> None:
+    payload = json.dumps(text or "").replace("<", "\\u003c")
+    element_id = "copy-" + "".join(ch if ch.isalnum() else "-" for ch in key)
+    st.html(
+        f"""
+        <button type="button" id="{element_id}"
+          style="height:2.4rem;padding:0 0.9rem;border-radius:0.5rem;border:1px solid #0F5C5A;background:#F6F3EE;color:#1F1A17;font-weight:600;cursor:pointer;">
+          Copy draft
+        </button>
+        <script>
+          const button = document.getElementById("{element_id}");
+          const draft = {payload};
+          button.addEventListener("click", function () {{
+            navigator.clipboard.writeText(draft);
+          }});
+        </script>
+        """,
+        unsafe_allow_javascript=True,
+        width="content",
+    )
+
+
+def _apply(card: dict, touch: str, draft_text: str, today: date, business: str) -> None:
+    view = _live(card)
+    with get_engine().begin() as conn:
+        _persist_draft(conn, view, draft_text or "")
+        after = apply_outreach_touch(
+            conn,
+            _user(),
+            touch,
+            series_ids=list(view["series_ids"]),
+            company_name=view["company_name"],
+            business=business,
+            today=today,
+            **_identity(view),
+        )
+    _remember(
+        card,
+        stage=after["contact_stage"],
+        next_action=after["next_action"],
+        next_action_at=after["next_action_at"],
+        li_sent_at=after["li_sent_at"],
+        snooze_until=after.get("snooze_until"),
+        draft_source="edit" if (draft_text or "") != (card.get("radar_note") or "") else card.get("draft_source"),
+        draft=draft_text or "",
+    )
+    st.rerun(scope="fragment")
+
+
+def _clear_filters() -> None:
+    if not st.session_state.pop("clear_outreach_filters", False):
+        return
+    for key, value in (
+        ("outreach_firm", "All"),
+        ("outreach_tier", "All"),
+        ("outreach_stage", "All"),
+        ("outreach_owner", "All"),
+        ("outreach_query", ""),
+        ("outreach_focus", None),
+    ):
+        st.session_state[key] = value
 
 
 def _filters(cards: list[dict]) -> dict:
@@ -112,93 +143,83 @@ def _filters(cards: list[dict]) -> dict:
     ):
         if st.session_state.get(key, "All") not in options:
             st.session_state[key] = "All"
-    c1, c2, c3, c4 = st.columns(4)
-    with c1:
-        firm = st.selectbox("Firm", firms, key="outreach_firm")
-    with c2:
-        tier = st.selectbox("Tier", tiers, key="outreach_tier")
-    with c3:
+    hidden = sum(
+        1
+        for key in ("outreach_firm", "outreach_tier", "outreach_owner")
+        if st.session_state.get(key, "All") not in ("All", None)
+    )
+    left, mid, right = st.columns([3, 1.3, 1.1])
+    with left:
+        query = st.text_input("Search", placeholder="Name, firm, series, finding", key="outreach_query")
+    with mid:
         stage = st.selectbox(
             "Stage",
             stages,
             key="outreach_stage",
-            format_func=lambda value: "All" if value == "All" else stage_label(value),
+            format_func=lambda value: "All stages" if value == "All" else stage_label(value),
         )
-    with c4:
-        owner = st.selectbox("Owner", owners, key="outreach_owner")
-    d1, d2 = st.columns([3, 1])
-    with d1:
-        query = st.text_input("Search", placeholder="Name, firm, series, finding", key="outreach_query")
-    with d2:
+    with right:
         business = st.selectbox("Business", ["Weevr", "Arachne"], key="business")
+    with st.expander(f"Filters ({hidden})" if hidden else "Filters"):
+        firm_col, tier_col, owner_col = st.columns(3)
+        with firm_col:
+            firm = st.selectbox("Firm", firms, key="outreach_firm")
+        with tier_col:
+            tier = st.selectbox("Tier", tiers, key="outreach_tier")
+        with owner_col:
+            owner = st.selectbox("Owner", owners, key="outreach_owner")
     return {"firm": firm, "tier": tier, "stage": stage, "owner": owner, "query": query, "business": business}
 
 
-def _render_card(card: dict, today: date) -> None:
+@st.fragment
+def _open_card(card: dict, today: date) -> None:
+    business = st.session_state.get("business") or "Weevr"
+    view = _live(card)
+    step = next_step_text(view)
+    overdue = "overdue" in (view.get("urgency_label") or "").lower() and not is_snoozed(view, today)
     with st.container(border=True):
-        left, right = st.columns([4, 2])
-        with left:
-            st.subheader(card["name"] or "Unnamed")
-            title = card["title"] or "No title"
-            st.caption(f"{card['firm']} · {title}")
-        with right:
-            st.markdown(_ladder(card["stage"]), unsafe_allow_html=True)
-        st.markdown(f"**Why this person:** {card['why']}")
-        if card["fallback_label"]:
-            st.markdown(f"**Fallback:** {card['fallback_label']}")
-        else:
-            st.caption("No fallback contact on these series.")
-        status = (card.get("status") or "").lower()
-        if status and status != "current":
-            st.caption("Found by web search; confirm on LinkedIn first.")
-        _linkedin_link(card.get("linkedin_url"))
-        st.markdown(f"**Series:** {card['hook_series']}")
-        st.markdown(f"**Hook:** {card['hook_text']}")
-        st.caption(card["window_text"])
-        if card["also_on"]:
-            st.caption("Also on: " + "; ".join(card["also_on"]))
-        step = next_step_text(card)
-        urgency = card.get("urgency_label") or ""
-        st.markdown(f"**Next step:** {step}" + (f" · {urgency}" if urgency else ""))
-        if is_snoozed(card, today):
-            st.caption(f"Snoozed until {format_date(card['snooze_until'])}.")
-        if card.get("lock_until") and today <= card["lock_until"]:
-            st.warning(f"Locked until {format_date(card['lock_until'])}.")
-        else:
-            st.caption("Free to contact.")
-        if card.get("li_sent_at"):
-            st.caption(f"LinkedIn sent {format_date(card['li_sent_at'])}.")
+        st.subheader(view["name"] or "Unnamed")
+        st.badge(stage_label(view["stage"]), color="primary")
+        title = view["title"] or "No title"
+        st.caption(f"{view['firm']} · {title}")
+        next_line = f"**Next:** {step}"
+        if overdue:
+            next_line += " · Overdue"
+        st.markdown(next_line)
+        st.markdown(compact_hook(view))
         draft_key = f"draft-{card['key']}"
         if draft_key not in st.session_state:
-            st.session_state[draft_key] = card["draft"] or ""
-        if card["draft_source"] == "none" and not (st.session_state.get(draft_key) or "").strip():
-            st.info("No draft yet")
-        draft_text = st.text_area("LinkedIn draft", key=draft_key, height=120)
-        st.caption(f"{len(draft_text or '')} characters")
-        _copy_button(draft_text or "")
-        if st.button("Save draft", key=f"save-{card['key']}"):
-            with get_engine().begin() as conn:
-                _persist_draft(conn, card, draft_text or "")
-            st.rerun()
-        columns = st.columns(len(TOUCHES))
-        for column, (touch, label, kind) in zip(columns, TOUCHES):
-            with column:
-                if st.button(label, key=f"{touch}-{card['key']}", type=kind):
-                    with get_engine().begin() as conn:
-                        _persist_draft(conn, card, draft_text or "")
-                        apply_outreach_touch(
-                            conn,
-                            _user(),
-                            touch,
-                            series_ids=list(card["series_ids"]),
-                            company_name=card["company_name"],
-                            business=st.session_state.get("business") or "Weevr",
-                            today=today,
-                            **_identity(card),
-                        )
-                    st.rerun()
-        snooze_col, drop_col, clear_col = st.columns(3)
-        with snooze_col:
+            st.session_state[draft_key] = view.get("draft") or ""
+        draft_text = st.session_state.get(draft_key) or ""
+        if view.get("draft_source") == "none" and not draft_text.strip():
+            st.caption("No draft yet. Type a note and save it. Drafts will also show up here once Study Radar writes them.")
+        draft_text = st.text_area("LinkedIn draft", key=draft_key, height=68, label_visibility="collapsed")
+        meta = st.container(horizontal=True, vertical_alignment="center", width="content")
+        with meta:
+            st.caption(f"{len(draft_text or '')} characters")
+            if st.button("Save draft", key=f"save-{card['key']}"):
+                with get_engine().begin() as conn:
+                    _persist_draft(conn, view, draft_text or "")
+                st.rerun(scope="fragment")
+        actions = st.container(horizontal=True, vertical_alignment="center")
+        with actions:
+            _copy_draft(draft_text or "", card["key"])
+            href = linkedin_href(view.get("linkedin_url"))
+            if href:
+                st.link_button("Open LinkedIn", href)
+            else:
+                st.caption("No LinkedIn URL")
+            primary = primary_action(view["stage"])
+            if primary and st.button(primary[1], key=f"{primary[0]}-{card['key']}", type="primary"):
+                _apply(card, primary[0], draft_text or "", today, business)
+        extras = other_actions(view["stage"])
+        if extras:
+            more = st.container(horizontal=True)
+            with more:
+                for touch, label in extras:
+                    if st.button(label, key=f"{touch}-{card['key']}"):
+                        _apply(card, touch, draft_text or "", today, business)
+        with st.popover("More actions"):
             until = st.date_input(
                 "Snooze until",
                 value=today + timedelta(days=14),
@@ -207,21 +228,15 @@ def _render_card(card: dict, today: date) -> None:
             )
             if st.button("Snooze", key=f"do-snooze-{card['key']}"):
                 with get_engine().begin() as conn:
-                    snooze_outreach(conn, _user(), until=until, **_identity(card))
-                st.rerun()
-        with drop_col:
-            st.write("")
-            st.write("")
-            if st.button("Drop…", key=f"drop-card-{card['key']}"):
-                from lead_desk.views import drop_dialog
-
-                drop_dialog(
-                    "series",
-                    card["hook_series_id"],
-                    f"{card['firm']} · {card['hook_series']}",
+                    after = snooze_outreach(conn, _user(), until=until, **_identity(card))
+                _remember(
+                    card,
+                    snooze_until=after["snooze_until"],
+                    next_action=after["next_action"],
+                    next_action_at=after["next_action_at"],
                 )
-        with clear_col:
-            if is_snoozed(card, today) and st.button("Clear snooze", key=f"clear-{card['key']}"):
+                st.rerun(scope="fragment")
+            if is_snoozed(view, today) and st.button("Clear snooze", key=f"clear-{card['key']}"):
                 with get_engine().begin() as conn:
                     clear_snooze(
                         conn,
@@ -230,14 +245,59 @@ def _render_card(card: dict, today: date) -> None:
                         person_name=card["name"],
                         hook_series_id=card["hook_series_id"],
                     )
+                _remember(card, snooze_until=None, next_action=None, next_action_at=None)
+                st.rerun(scope="fragment")
+            if st.button("Drop…", key=f"drop-card-{card['key']}"):
+                from lead_desk.views import drop_dialog
+
+                drop_dialog("series", card["hook_series_id"], f"{card['firm']} · {card['hook_series']}")
+            if st.button("Open in Research", key=f"open-{card['key']}"):
+                st.session_state.selected_series_id = card["hook_series_id"]
+                st.session_state.pending_nav = "Research"
                 st.rerun()
-        if st.button("Open in Research", key=f"open-{card['key']}"):
-            st.session_state.selected_series_id = card["hook_series_id"]
-            st.session_state.pending_nav = "Research"
+        with st.expander("Details"):
+            st.markdown(f"**Why this person:** {view['why']}")
+            if view.get("fallback_label"):
+                st.markdown(f"**Fallback:** {view['fallback_label']}")
+            else:
+                st.caption("No fallback contact on these series.")
+            st.caption(view.get("window_text") or "")
+            if view.get("also_on"):
+                st.caption("Also on: " + "; ".join(view["also_on"]))
+            status = (view.get("status") or "").lower()
+            if status and status != "current":
+                st.caption("Found by web search; confirm on LinkedIn first.")
+            if view.get("lock_until") and today <= view["lock_until"]:
+                st.warning(f"Locked until {format_date(view['lock_until'])}.")
+            if view.get("li_sent_at"):
+                st.caption(f"LinkedIn sent {format_date(view['li_sent_at'])}.")
+
+
+def _counts(cards: list[dict], due: list[dict], needs: list, today: date) -> None:
+    snoozed = [card for card in cards if is_snoozed(card, today)]
+    focus = st.session_state.get("outreach_focus")
+    row = st.container(horizontal=True, vertical_alignment="center")
+    with row:
+        st.caption(f"{len(cards)} in queue")
+        if due and st.button(f"{len(due)} follow-ups due", key="focus-due"):
+            st.session_state.outreach_focus = None if focus == "due" else "due"
+            st.rerun()
+        if needs and st.button(f"{len(needs)} need a contact", key="focus-needs"):
+            st.session_state.show_needs = not st.session_state.get("show_needs")
+            st.rerun()
+        if snoozed and st.button(f"{len(snoozed)} snoozed", key="focus-snoozed"):
+            st.session_state.outreach_focus = None if focus == "snoozed" else "snoozed"
+            st.rerun()
+        if focus and st.button("Clear", key="clear-focus"):
+            st.session_state.outreach_focus = None
             st.rerun()
 
 
 def render_outreach(model: dict) -> None:
+    _clear_filters()
+    for key in list(st.session_state):
+        if str(key).startswith("card-live-"):
+            del st.session_state[key]
     business = st.session_state.get("business") or "Weevr"
     built = build_queue(model, business)
     filters = _filters(built["cards"])
@@ -246,32 +306,31 @@ def render_outreach(model: dict) -> None:
     cards = filter_cards(built["cards"], **{key: filters[key] for key in ("firm", "tier", "stage", "owner", "query")})
     today = built["today"]
     due = followups_due(cards, today)
-    snoozed = sum(1 for card in cards if is_snoozed(card, today))
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("In queue", len(cards))
-    m2.metric("Follow-ups due", len(due))
-    m3.metric("Needs a contact", len(built["needs_contact"]))
-    m4.metric("Snoozed", snoozed)
-    st.caption(
-        "One card per person. The same person on several series stays on one card. "
-        "The queue sorts by the next step, then by how soon the next edition is. "
-        "A stage change logs the touch and moves the deal pipeline forward only."
-    )
-    if due:
-        preview = "; ".join(f"{card['name']} ({next_step_text(card)})" for card in due[:8])
-        extra = len(due) - 8
-        if extra > 0:
-            preview += f"; and {extra} more"
-        st.info(f"Follow-ups due: {preview}")
-    else:
-        st.caption("No follow-ups due.")
+    _counts(cards, due, built["needs_contact"], today)
+    focus = st.session_state.get("outreach_focus")
+    if focus == "due":
+        cards = due
+    elif focus == "snoozed":
+        cards = [card for card in cards if is_snoozed(card, today)]
     if not cards:
         st.info("No one matches these filters.")
-    for card in cards:
-        _render_card(card, today)
+        if st.button("Clear filters"):
+            st.session_state.clear_outreach_filters = True
+            st.rerun()
+    else:
+        open_key = st.session_state.get("open_card")
+        if open_key not in {card["key"] for card in cards}:
+            open_key = default_open_key(cards)
+            st.session_state.open_card = open_key
+        for card in cards:
+            if card["key"] == open_key:
+                _open_card(card, today)
+            elif st.button(row_label(card), key=f"row-{card['key']}", width="stretch"):
+                st.session_state.open_card = card["key"]
+                st.rerun()
     needs = built["needs_contact"]
     if needs:
-        with st.expander(f"Needs a contact ({len(needs)})"):
-            st.caption("Active series with nobody in groups A to D. They stay off the queue.")
+        with st.expander(f"Needs a contact ({len(needs)})", expanded=bool(st.session_state.get("show_needs"))):
+            st.caption("Active series with nobody in groups A to D.")
             for lead in needs:
                 st.markdown(f"**{lead['company']} · {lead['name']}** · {lead['urgency']['label']}")

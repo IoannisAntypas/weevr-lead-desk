@@ -13,6 +13,7 @@ from lead_desk.logic import (
     pick_fallback,
     sample_text,
     stage_index,
+    stage_label,
 )
 from lead_desk.model import how_often
 
@@ -169,6 +170,7 @@ def build_queue(model: dict, business: str) -> dict:
         else:
             draft = ""
             source = "none"
+        study = hook_lead.get("study") or {}
         pipeline = (hook_lead.get("pipeline") or {}).get(business) or {}
         also = [lead.get("name") or "" for lead, _person in active[1:]]
         quiet = [lead.get("name") or "" for lead, _person in covered if not _active_series(lead)]
@@ -195,6 +197,10 @@ def build_queue(model: dict, business: str) -> dict:
                 "hook_series_id": hook_lead.get("series_id"),
                 "hook_series": hook_lead.get("name") or "",
                 "hook_text": _hook_text(hook_lead),
+                "finding": (study.get("key_finding") or "").strip(),
+                "sample_label": sample_text(study) if study else "",
+                "edition": format_date(study.get("p_date"), study.get("date_precision")),
+                "due_label": format_date(hook_lead.get("next_p"), hook_lead.get("next_p_precision")),
                 "window_text": _window_text(hook_lead),
                 "also_on": [name for name in also + quiet if name],
                 "series_ids": [lead.get("series_id") for lead, _person in covered if lead.get("series_id") is not None],
@@ -286,3 +292,91 @@ def next_step_text(card: dict) -> str:
     if when:
         return f"{action}, {format_date(when)}"
     return action
+
+
+# The button that matches the stage the person is on now. Later clicks still exist;
+# this is only which one is drawn as the primary action.
+_STAGE_ACTIONS = (
+    (0, "linkedin_sent", "Mark LinkedIn sent"),
+    (1, "connected", "Connected"),
+    (2, "followed_up", "Followed up"),
+    (3, "replied", "Replied"),
+    (4, "meeting", "Meeting"),
+)
+
+COMPACT_RESEARCH_COLUMNS = (
+    "Company",
+    "Series",
+    "Contact",
+    "Contact stage",
+    "Pipeline",
+    "Next expected",
+    "Tier",
+)
+
+
+def primary_action(stage: int) -> tuple[str, str] | None:
+    """Touch id and label for the stage the person is on. None once they are at Meeting."""
+    index = stage_index(stage)
+    for at, touch, label in _STAGE_ACTIONS:
+        if at == index:
+            return touch, label
+    return None
+
+
+def other_actions(stage: int) -> list[tuple[str, str]]:
+    current = primary_action(stage)
+    current_id = current[0] if current else None
+    return [(touch, label) for _at, touch, label in _STAGE_ACTIONS if touch != current_id]
+
+
+def _sample_bit(sample: str) -> str:
+    head = (sample or "").split(" · ")[0].strip()
+    if not head or head == "not stated":
+        return ""
+    if head.lower().startswith("n="):
+        return head
+    return f"n={head}"
+
+
+def compact_hook(card: dict) -> str:
+    """One hook line. The series name is context, not the start of the sentence."""
+    finding = (card.get("finding") or "").strip() or "No finding recorded."
+    parts = []
+    sample = _sample_bit(card.get("sample_label") or "")
+    if sample:
+        parts.append(sample)
+    series = (card.get("hook_series") or "").strip()
+    edition = (card.get("edition") or "").strip()
+    if series and edition:
+        parts.append(f"{series}, {edition}")
+    elif series or edition:
+        parts.append(series or edition)
+    due = (card.get("due_label") or "").strip()
+    if due:
+        parts.append(f"due {due}")
+    if not parts:
+        return finding
+    return f"{finding} ({', '.join(parts)})"
+
+
+def row_label(card: dict) -> str:
+    label = " · ".join(
+        [
+            card.get("name") or "Unnamed",
+            card.get("firm") or "",
+            stage_label(card.get("stage")),
+            next_step_text(card),
+        ]
+    )
+    urgency = (card.get("urgency_label") or "").lower()
+    if "overdue" in urgency:
+        label += " · Overdue"
+    return label
+
+
+def default_open_key(cards: list[dict]) -> str | None:
+    """The queue is already sorted, so the first row is the next piece of work."""
+    if not cards:
+        return None
+    return cards[0]["key"]

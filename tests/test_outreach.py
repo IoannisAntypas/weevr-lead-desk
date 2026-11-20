@@ -14,7 +14,14 @@ from lead_desk.logic import next_pipeline_stage, urgency
 from lead_desk.migrate import split_sql
 from lead_desk.model import build_model
 from lead_desk.queries import load_desk
-from lead_desk.queue import build_queue
+from lead_desk.queue import (
+    COMPACT_RESEARCH_COLUMNS,
+    build_queue,
+    compact_hook,
+    default_open_key,
+    primary_action,
+    row_label,
+)
 from lead_desk.urls import to_sqlalchemy
 from sync.readback import collect_readback
 from sync.sqlite_io import write_radar_sqlite
@@ -107,6 +114,38 @@ def _lead(series_id, name, people, note="", next_p="2026-12-01"):
             }
         },
     }
+
+
+def test_compact_hook_and_primary_action():
+    card = {
+        "name": "Jane Doe",
+        "firm": "Northline",
+        "stage": 0,
+        "next_action": None,
+        "next_action_at": None,
+        "urgency_label": "Overdue",
+        "finding": "Higher-income households are carrying spending.",
+        "hook_series": "Consumer Tracker",
+        "sample_label": "2,000",
+        "edition": "Oct 15, 2026",
+        "due_label": "Dec 1, 2026",
+    }
+    hook = compact_hook(card)
+    assert hook.startswith("Higher-income households are carrying spending.")
+    assert not hook.startswith("Consumer Tracker")
+    assert "n=2,000" in hook
+    assert "Consumer Tracker, Oct 15, 2026" in hook
+    assert "due Dec 1, 2026" in hook
+    assert primary_action(0) == ("linkedin_sent", "Mark LinkedIn sent")
+    assert primary_action(2) == ("followed_up", "Followed up")
+    assert primary_action(4) == ("meeting", "Meeting")
+    assert primary_action(5) is None
+    assert "Overdue" in row_label(card)
+    assert default_open_key([{"key": "first"}, {"key": "second"}]) == "first"
+    assert default_open_key([]) is None
+    assert COMPACT_RESEARCH_COLUMNS.index("Contact stage") < COMPACT_RESEARCH_COLUMNS.index("Pipeline")
+    assert COMPACT_RESEARCH_COLUMNS.index("Pipeline") < COMPACT_RESEARCH_COLUMNS.index("Tier")
+    assert "Practice" not in COMPACT_RESEARCH_COLUMNS
 
 
 def test_dedupe_is_one_card_per_person_and_keeps_human_draft():
