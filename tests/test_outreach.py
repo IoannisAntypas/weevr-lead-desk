@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import psycopg
@@ -10,7 +10,7 @@ from psycopg.rows import dict_row
 from sqlalchemy import create_engine
 
 from lead_desk.actions import apply_outreach_touch, get_pipeline, save_linkedin_draft, save_pipeline
-from lead_desk.logic import next_pipeline_stage, urgency
+from lead_desk.logic import london_today, next_pipeline_stage, step_is_overdue, urgency
 from lead_desk.migrate import split_sql
 from lead_desk.model import build_model
 from lead_desk.queries import load_desk
@@ -19,9 +19,12 @@ from lead_desk.queue import (
     build_queue,
     compact_hook,
     default_open_key,
+    next_step_line,
     primary_action,
     row_label,
 )
+from lead_desk.actions import audit
+from lead_desk.queries import recent_audit
 from lead_desk.urls import to_sqlalchemy
 from sync.readback import collect_readback
 from sync.sqlite_io import write_radar_sqlite
@@ -136,16 +139,59 @@ def test_compact_hook_and_primary_action():
     assert "n=2,000" in hook
     assert "Consumer Tracker, Oct 15, 2026" in hook
     assert "due Dec 1, 2026" in hook
-    assert primary_action(0) == ("linkedin_sent", "Mark LinkedIn sent")
-    assert primary_action(2) == ("followed_up", "Followed up")
-    assert primary_action(4) == ("meeting", "Meeting")
+    assert primary_action(0) == ("linkedin_sent", "Mark as Reached out", "LinkedIn sent")
+    assert primary_action(2) == ("followed_up", "Mark as Followed up", "Second touch sent")
+    assert primary_action(4) == ("meeting", "Mark as Meeting", "Call booked")
     assert primary_action(5) is None
-    assert "Overdue" in row_label(card)
+    assert "Overdue" not in row_label(card, TODAY)
     assert default_open_key([{"key": "first"}, {"key": "second"}]) == "first"
     assert default_open_key([]) is None
     assert COMPACT_RESEARCH_COLUMNS.index("Contact stage") < COMPACT_RESEARCH_COLUMNS.index("Pipeline")
     assert COMPACT_RESEARCH_COLUMNS.index("Pipeline") < COMPACT_RESEARCH_COLUMNS.index("Tier")
     assert "Practice" not in COMPACT_RESEARCH_COLUMNS
+
+
+def test_overdue_follows_the_next_step_date_in_london():
+    today = date(2026, 11, 20)
+    card = {
+        "name": "Jane Doe",
+        "firm": "Northline",
+        "stage": 1,
+        "next_action": "Follow up on LinkedIn",
+        "next_action_at": date(2026, 11, 27),
+        "urgency_label": "Overdue",
+    }
+    assert step_is_overdue(date(2026, 11, 27), today) is False
+    assert step_is_overdue(today, today) is False
+    assert step_is_overdue(date(2026, 11, 19), today) is True
+    assert step_is_overdue(None, today) is False
+    line = next_step_line(card, today)
+    assert line == "Follow up on LinkedIn, Nov 27, 2026"
+    assert "Overdue" not in line
+    card["next_action_at"] = date(2026, 11, 19)
+    assert next_step_line(card, today) == "Follow up on LinkedIn, Nov 19, 2026 · Overdue"
+    # 23:30 UTC on 1 Jul 2026 is already 2 Jul in London (BST, UTC+1).
+    assert london_today(datetime(2026, 7, 1, 23, 30, tzinfo=timezone.utc)) == date(2026, 7, 2)
+
+
+def test_recent_audit_is_newest_first(db_url):
+    engine = _engine(db_url)
+    with engine.begin() as conn:
+        audit(conn, USER, entity_type="outreach", entity_id="1:maya", field="contact_stage", old="0", new="1")
+        audit(
+            conn,
+            USER,
+            entity_type="outreach",
+            entity_id="1:maya",
+            field="next_action",
+            old=None,
+            new="Follow up on LinkedIn",
+        )
+    with engine.connect() as conn:
+        rows = recent_audit(conn)
+    assert [row["field"] for row in rows[:2]] == ["next_action", "contact_stage"]
+    assert rows[0]["new_value"] == "Follow up on LinkedIn"
+    assert rows[0]["actor_email"] == USER["email"]
 
 
 def test_dedupe_is_one_card_per_person_and_keeps_human_draft():

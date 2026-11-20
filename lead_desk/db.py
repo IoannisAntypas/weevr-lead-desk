@@ -45,6 +45,14 @@ def ensure_migrated() -> None:
     _MIGRATED["done"] = True
 
 
+def recycle_engine() -> None:
+    """Drop pooled connections so the next page reads the commit just made."""
+    url = pooled_database_url()
+    engine = _ENGINES.pop(url, None) if url else None
+    if engine is not None:
+        engine.dispose()
+
+
 def get_engine():
     url = pooled_database_url()
     if not url:

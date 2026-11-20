@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+LONDON = ZoneInfo("Europe/London")
 
 STAGES = ["New", "Contacted", "Replied", "Meeting", "Won", "Lost", "Not now"]
 REASONS = ["Not relevant", "Wrong contact", "Lapsed", "Already a client", "Other"]
@@ -40,6 +43,28 @@ GROUP_LABELS = {
     "": "Unclassified",
 }
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def london_today(now: datetime | None = None) -> date:
+    """Calendar date in London, which is what the desk means by today."""
+    moment = now or datetime.now(LONDON)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=LONDON)
+    else:
+        moment = moment.astimezone(LONDON)
+    return moment.date()
+
+
+def step_is_overdue(next_action_at, today: date) -> bool:
+    """A next step is overdue only when its date is before today.
+
+    The series publication bucket is a different clock and must not mark the
+    next step overdue.
+    """
+    when = parse_date(next_action_at)
+    if when is None:
+        return False
+    return when < today
 
 
 def parse_date(value) -> date | None:

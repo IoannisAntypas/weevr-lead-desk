@@ -57,7 +57,12 @@ def _login(users: list[dict]) -> None:
         submitted = st.form_submit_button("Sign in", type="primary")
     if not submitted:
         return
-    user = authenticate(email, password, users)
+    email_text = (email or "").strip()
+    password_text = password or ""
+    if not email_text or not password_text:
+        st.warning("Enter your email and password.")
+        return
+    user = authenticate(email_text, password_text, users)
     if user is None:
         st.error("Email or password is incorrect.")
         return
@@ -215,7 +220,7 @@ def main() -> None:
         "Audit": "Audit",
     }
     if view in more_labels:
-        st.caption(f"More · {more_labels[view]}")
+        st.caption(more_labels[view])
     if not model["leads"]:
         st.info(
             "No Study Radar data yet. On a machine that can reach Postgres, run "

@@ -29,7 +29,7 @@ from lead_desk.logic import (
 )
 from lead_desk.model import filter_leads, how_often, live_leads
 from lead_desk.queue import COMPACT_RESEARCH_COLUMNS
-from lead_desk.queries import audit_for_series, fetch_all
+from lead_desk.queries import audit_for_series, recent_audit
 
 EDIT_FIELDS = ("stage", "owner", "notes", "contacted", "replied", "meeting", "outcome")
 
@@ -530,7 +530,13 @@ def render_leads(model: dict) -> None:
             name: st.column_config.Column(
                 name,
                 pinned=name in {"Company", "Contact stage"},
-                width="small" if name in {"Tier", "Pipeline", "Contact stage", "Next expected"} else "medium",
+                width=(
+                    190
+                    if name == "Contact stage"
+                    else "small"
+                    if name in {"Tier", "Pipeline", "Next expected"}
+                    else "medium"
+                ),
             )
             for name in show.columns
         },
@@ -848,15 +854,7 @@ def render_exports(model: dict) -> None:
 def render_audit() -> None:
     st.caption("Every stage change, pipeline edit, drop, and draft save is listed here with the person who made it.")
     with get_engine().connect() as conn:
-        rows = fetch_all(
-            conn,
-            """
-            SELECT changed_at, actor_name, actor_email, entity_type, entity_id, field, old_value, new_value
-            FROM audit_log
-            ORDER BY changed_at DESC, audit_id DESC
-            LIMIT 300
-            """,
-        )
+        rows = recent_audit(conn)
     if not rows:
         st.info("No edits yet.")
         return
@@ -864,7 +862,7 @@ def render_audit() -> None:
         pd.DataFrame(
             [
                 {
-                    "When": row["changed_at"],
+                    "When": row["changed_at"] or "",
                     "Who": row["actor_name"] or row["actor_email"],
                     "Record": row["entity_type"],
                     "Field": row["field"],
@@ -876,4 +874,5 @@ def render_audit() -> None:
         ),
         hide_index=True,
         width="stretch",
+        key=f"audit-table-{st.session_state.get('audit_nonce', 0)}",
     )

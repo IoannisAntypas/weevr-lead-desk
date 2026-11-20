@@ -14,6 +14,7 @@ from lead_desk.logic import (
     sample_text,
     stage_index,
     stage_label,
+    step_is_overdue,
 )
 from lead_desk.model import how_often
 
@@ -294,14 +295,21 @@ def next_step_text(card: dict) -> str:
     return action
 
 
+def next_step_line(card: dict, today: date) -> str:
+    text = next_step_text(card)
+    if step_is_overdue(card.get("next_action_at"), today):
+        return f"{text} · Overdue"
+    return text
+
+
 # The button that matches the stage the person is on now. Later clicks still exist;
 # this is only which one is drawn as the primary action.
 _STAGE_ACTIONS = (
-    (0, "linkedin_sent", "Mark LinkedIn sent"),
-    (1, "connected", "Connected"),
-    (2, "followed_up", "Followed up"),
-    (3, "replied", "Replied"),
-    (4, "meeting", "Meeting"),
+    (0, "linkedin_sent", "Mark as Reached out", "LinkedIn sent"),
+    (1, "connected", "Mark as Connected", "Invite accepted"),
+    (2, "followed_up", "Mark as Followed up", "Second touch sent"),
+    (3, "replied", "Mark as Replied", "They replied"),
+    (4, "meeting", "Mark as Meeting", "Call booked"),
 )
 
 COMPACT_RESEARCH_COLUMNS = (
@@ -315,19 +323,19 @@ COMPACT_RESEARCH_COLUMNS = (
 )
 
 
-def primary_action(stage: int) -> tuple[str, str] | None:
-    """Touch id and label for the stage the person is on. None once they are at Meeting."""
+def primary_action(stage: int) -> tuple[str, str, str] | None:
+    """Touch id, button label, and help text. None once they are at Meeting."""
     index = stage_index(stage)
-    for at, touch, label in _STAGE_ACTIONS:
+    for at, touch, label, hint in _STAGE_ACTIONS:
         if at == index:
-            return touch, label
+            return touch, label, hint
     return None
 
 
-def other_actions(stage: int) -> list[tuple[str, str]]:
+def other_actions(stage: int) -> list[tuple[str, str, str]]:
     current = primary_action(stage)
     current_id = current[0] if current else None
-    return [(touch, label) for _at, touch, label in _STAGE_ACTIONS if touch != current_id]
+    return [(touch, label, hint) for _at, touch, label, hint in _STAGE_ACTIONS if touch != current_id]
 
 
 def _sample_bit(sample: str) -> str:
@@ -360,19 +368,16 @@ def compact_hook(card: dict) -> str:
     return f"{finding} ({', '.join(parts)})"
 
 
-def row_label(card: dict) -> str:
-    label = " · ".join(
+def row_label(card: dict, today: date | None = None) -> str:
+    when = today or date.today()
+    return " · ".join(
         [
             card.get("name") or "Unnamed",
             card.get("firm") or "",
             stage_label(card.get("stage")),
-            next_step_text(card),
+            next_step_line(card, when),
         ]
     )
-    urgency = (card.get("urgency_label") or "").lower()
-    if "overdue" in urgency:
-        label += " · Overdue"
-    return label
 
 
 def default_open_key(cards: list[dict]) -> str | None:

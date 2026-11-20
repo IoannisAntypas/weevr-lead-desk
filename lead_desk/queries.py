@@ -53,6 +53,28 @@ def audit_for_series(conn, series_id: int) -> list[dict]:
     )
 
 
+def recent_audit(conn, limit: int = 300) -> list[dict]:
+    """Audit rows, newest first. Times are London wall time, as text."""
+    return fetch_all(
+        conn,
+        """
+        SELECT
+            to_char(changed_at AT TIME ZONE 'Europe/London', 'YYYY-MM-DD HH24:MI:SS') AS changed_at,
+            actor_name,
+            actor_email,
+            entity_type,
+            entity_id,
+            field,
+            old_value,
+            new_value
+        FROM audit_log
+        ORDER BY audit_log.changed_at DESC, audit_id DESC
+        LIMIT :limit
+        """,
+        {"limit": limit},
+    )
+
+
 def latest_run_id(runs: list[dict]) -> int | None:
     finished = [row["run_id"] for row in runs if row.get("finished_at")]
     if not finished:

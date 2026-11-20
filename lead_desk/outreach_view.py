@@ -8,8 +8,8 @@ from datetime import date, timedelta
 import streamlit as st
 
 from lead_desk.actions import apply_outreach_touch, clear_snooze, save_linkedin_draft, snooze_outreach
-from lead_desk.db import get_engine
-from lead_desk.logic import CONTACT_STAGES, format_date, linkedin_href, stage_label
+from lead_desk.db import get_engine, recycle_engine
+from lead_desk.logic import CONTACT_STAGES, format_date, linkedin_href, london_today, stage_label
 from lead_desk.queue import (
     build_queue,
     compact_hook,
@@ -17,7 +17,7 @@ from lead_desk.queue import (
     filter_cards,
     followups_due,
     is_snoozed,
-    next_step_text,
+    next_step_line,
     other_actions,
     primary_action,
     row_label,
@@ -83,6 +83,11 @@ def _copy_draft(text: str, key: str) -> None:
     )
 
 
+def _wrote() -> None:
+    recycle_engine()
+    st.session_state.audit_nonce = int(st.session_state.get("audit_nonce") or 0) + 1
+
+
 def _apply(card: dict, touch: str, draft_text: str, today: date, business: str) -> None:
     view = _live(card)
     with get_engine().begin() as conn:
@@ -107,6 +112,7 @@ def _apply(card: dict, touch: str, draft_text: str, today: date, business: str) 
         draft_source="edit" if (draft_text or "") != (card.get("radar_note") or "") else card.get("draft_source"),
         draft=draft_text or "",
     )
+    _wrote()
     st.rerun(scope="fragment")
 
 
@@ -175,17 +181,12 @@ def _filters(cards: list[dict]) -> dict:
 def _open_card(card: dict, today: date) -> None:
     business = st.session_state.get("business") or "Weevr"
     view = _live(card)
-    step = next_step_text(view)
-    overdue = "overdue" in (view.get("urgency_label") or "").lower() and not is_snoozed(view, today)
     with st.container(border=True):
         st.subheader(view["name"] or "Unnamed")
         st.badge(stage_label(view["stage"]), color="primary")
         title = view["title"] or "No title"
         st.caption(f"{view['firm']} · {title}")
-        next_line = f"**Next:** {step}"
-        if overdue:
-            next_line += " · Overdue"
-        st.markdown(next_line)
+        st.markdown(f"**Next:** {next_step_line(view, london_today())}")
         st.markdown(compact_hook(view))
         draft_key = f"draft-{card['key']}"
         if draft_key not in st.session_state:
@@ -200,6 +201,7 @@ def _open_card(card: dict, today: date) -> None:
             if st.button("Save draft", key=f"save-{card['key']}"):
                 with get_engine().begin() as conn:
                     _persist_draft(conn, view, draft_text or "")
+                _wrote()
                 st.rerun(scope="fragment")
         actions = st.container(horizontal=True, vertical_alignment="center")
         with actions:
@@ -210,14 +212,14 @@ def _open_card(card: dict, today: date) -> None:
             else:
                 st.caption("No LinkedIn URL")
             primary = primary_action(view["stage"])
-            if primary and st.button(primary[1], key=f"{primary[0]}-{card['key']}", type="primary"):
+            if primary and st.button(primary[1], key=f"{primary[0]}-{card['key']}", type="primary", help=primary[2]):
                 _apply(card, primary[0], draft_text or "", today, business)
         extras = other_actions(view["stage"])
         if extras:
             more = st.container(horizontal=True)
             with more:
-                for touch, label in extras:
-                    if st.button(label, key=f"{touch}-{card['key']}"):
+                for touch, label, hint in extras:
+                    if st.button(label, key=f"{touch}-{card['key']}", help=hint):
                         _apply(card, touch, draft_text or "", today, business)
         with st.popover("More actions"):
             until = st.date_input(
@@ -235,6 +237,7 @@ def _open_card(card: dict, today: date) -> None:
                     next_action=after["next_action"],
                     next_action_at=after["next_action_at"],
                 )
+                _wrote()
                 st.rerun(scope="fragment")
             if is_snoozed(view, today) and st.button("Clear snooze", key=f"clear-{card['key']}"):
                 with get_engine().begin() as conn:
@@ -246,6 +249,7 @@ def _open_card(card: dict, today: date) -> None:
                         hook_series_id=card["hook_series_id"],
                     )
                 _remember(card, snooze_until=None, next_action=None, next_action_at=None)
+                _wrote()
                 st.rerun(scope="fragment")
             if st.button("Drop…", key=f"drop-card-{card['key']}"):
                 from lead_desk.views import drop_dialog
@@ -322,10 +326,15 @@ def render_outreach(model: dict) -> None:
         if open_key not in {card["key"] for card in cards}:
             open_key = default_open_key(cards)
             st.session_state.open_card = open_key
+        # The open card stays at the top so choosing another row does not
+        # shove it down the page. Streamlit still reruns the script, which
+        # scrolls to the top; there is no supported way to keep the scroll offset.
+        open_card = next(card for card in cards if card["key"] == open_key)
+        _open_card(open_card, today)
         for card in cards:
             if card["key"] == open_key:
-                _open_card(card, today)
-            elif st.button(row_label(card), key=f"row-{card['key']}", width="stretch"):
+                continue
+            if st.button(row_label(card, london_today()), key=f"row-{card['key']}", width="stretch"):
                 st.session_state.open_card = card["key"]
                 st.rerun()
     needs = built["needs_contact"]
