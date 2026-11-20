@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import text
 
-from lead_desk.logic import STAGES, parse_date
+from lead_desk.logic import STAGES, format_date, parse_date
 
 PIPELINE_FIELDS = (
     "stage",
@@ -353,3 +353,45 @@ def restore_entity(conn, user: dict, drop_id: int) -> None:
         series_id=series_id,
         study_id=study_id,
     )
+
+
+def materialize_auto_lapses(conn, today: date | None = None) -> int:
+    """Archive series whose next edition is more than six months overdue.
+
+    A series that was restored is left alone, because a drop row already exists.
+    """
+    today = today or date.today()
+    cutoff = today - timedelta(days=180)
+    rows = conn.execute(
+        text(
+            """
+            SELECT s.series_id, s.next_p, s.next_p_precision
+            FROM series s
+            WHERE s.next_p IS NOT NULL
+              AND s.next_p < :cutoff
+              AND NOT EXISTS (
+                  SELECT 1 FROM drops d
+                  WHERE d.entity_type = 'series' AND d.entity_id = s.series_id
+              )
+            """
+        ),
+        {"cutoff": cutoff},
+    ).mappings()
+    created = 0
+    for row in rows:
+        overdue = (today - row["next_p"]).days
+        note = (
+            f"Next edition was expected {format_date(row['next_p'], row.get('next_p_precision'))}; "
+            f"{overdue} days overdue, no new edition found"
+        )
+        conn.execute(
+            text(
+                """
+                INSERT INTO drops (entity_type, entity_id, reason, note, dropped_by)
+                VALUES ('series', :series_id, 'Lapsed (auto)', :note, 'Study Radar (auto)')
+                """
+            ),
+            {"series_id": row["series_id"], "note": note},
+        )
+        created += 1
+    return created

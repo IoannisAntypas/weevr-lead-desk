@@ -7,6 +7,7 @@ import time
 import streamlit as st
 
 from lead_desk.auth import authenticate, session_is_expired
+from lead_desk.actions import materialize_auto_lapses
 from lead_desk.db import get_engine
 from lead_desk.model import build_model, live_leads
 from lead_desk.queries import load_desk
@@ -132,6 +133,8 @@ def main() -> None:
         return
     _init_filters()
     engine = get_engine()
+    with engine.begin() as conn:
+        materialize_auto_lapses(conn)
     with engine.connect() as conn:
         model = build_model(load_desk(conn))
     live = live_leads(model)

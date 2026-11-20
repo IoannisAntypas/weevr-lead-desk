@@ -80,6 +80,10 @@ OPPORTUNITY_COLS = [
     "linkedin_note",
 ]
 
+SOURCE_COLS = ["source_id", "company_id", "url", "type", "practice", "region", "works", "last_read"]
+LOG_COLS = ["log_id", "date", "company", "url", "message"]
+META_COLS = ["key", "value"]
+
 DATE_COLS = {
     "census_date",
     "last_p",
@@ -293,6 +297,9 @@ def load_radar_sqlite(path: str | Path) -> dict[str, list[dict]]:
             "studies": _load(conn, "studies", STUDY_COLS) if "studies" in names else [],
             "people": _load(conn, "people", PEOPLE_COLS) if "people" in names else [],
             "opportunities": _load_opportunities(conn) if "opportunities" in names else [],
+            "sources": _load(conn, "sources", SOURCE_COLS) if "sources" in names else [],
+            "log": _load(conn, "log", LOG_COLS) if "log" in names else [],
+            "meta": _load(conn, "meta", META_COLS) if "meta" in names else [],
         }
     finally:
         conn.close()
@@ -309,6 +316,32 @@ def _load_opportunities(conn) -> list[dict]:
     columns = _columns(conn, "opportunities")
     rows = conn.execute("SELECT * FROM opportunities").fetchall()
     return [_map_opportunity(row, columns) for row in rows]
+
+
+def write_schema_sqlite(path: str | Path, data: dict, schema_path: str | Path | None = None) -> None:
+    """Build a radar.db using the exact Study Radar schema, then load JSON rows."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        target.unlink()
+    schema = Path(schema_path) if schema_path else Path(__file__).with_name("radar_schema.sql")
+    conn = sqlite3.connect(target)
+    try:
+        conn.executescript(schema.read_text())
+        for table in ("companies", "sources", "series", "studies", "people", "opportunities", "contact_log", "meta", "log"):
+            rows = data.get(table) or []
+            if not rows:
+                continue
+            columns = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+            placeholders = ", ".join("?" for _ in columns)
+            sql = f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders})"
+            payload = []
+            for row in rows:
+                payload.append([row.get(column) for column in columns])
+            conn.executemany(sql, payload)
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def write_radar_sqlite(path: str | Path, data: dict) -> None:

@@ -176,6 +176,13 @@ def status_label(status: str | None) -> str:
     if not status or not str(status).strip():
         return "Active"
     text = str(status).strip()
+    lowered = text.lower()
+    if lowered == "active":
+        return "Active"
+    if lowered == "below threshold":
+        return "Below threshold"
+    if lowered == "partner":
+        return "Partner"
     return text[:1].upper() + text[1:]
 
 
@@ -184,10 +191,14 @@ def region_match(region: str | None, choice: str) -> bool:
         return True
     text = region or ""
     if choice == "US":
-        return re.search(r"US|North America", text) is not None
+        return re.search(r"\bUS\b|North America", text) is not None
     if choice == "UK":
         return "UK" in text
-    return choice in text
+    if choice == "Europe":
+        return "Europe" in text
+    if choice == "Global":
+        return "Global" in text
+    return text == choice
 
 
 def sample_text(study: dict | None) -> str:

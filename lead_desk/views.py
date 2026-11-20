@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -332,30 +334,35 @@ def render_today(model: dict) -> None:
     def days(lead):
         return lead["urgency"]["days"]
 
-    contact_now = sum(1 for lead in leads if days(lead) is not None and 0 <= days(lead) <= 60)
-    coming = sum(1 for lead in leads if days(lead) is not None and 61 <= days(lead) <= 120)
-    overdue = sum(1 for lead in leads if days(lead) is not None and -180 <= days(lead) < 0)
-    fresh = sum(1 for lead in leads if lead["new_this_run"])
-    needs = sum(1 for lead in leads if lead["contacts"]["Weevr"] is None)
+    outreach = [lead for lead in leads if (lead.get("status") or "").lower() != "below threshold"]
+    contact_now = sum(1 for lead in outreach if days(lead) is not None and 0 <= days(lead) <= 60)
+    coming = sum(1 for lead in outreach if days(lead) is not None and 61 <= days(lead) <= 120)
+    overdue = sum(1 for lead in outreach if days(lead) is not None and -180 <= days(lead) < 0)
+    fresh = sum(1 for lead in outreach if lead["new_in_2026"])
+    needs = sum(1 for lead in outreach if lead["contacts"]["Weevr"] is None)
     active_drops = [row for row in model["drops"] if row["active"]]
+    n_auto = sum(1 for row in active_drops if row["reason"] == "Lapsed (auto)")
     metrics = [
         (str(contact_now), "Contact now", "Next edition in 0–60 days"),
         (str(coming), "Coming up", "Next edition in 61–120 days"),
         (str(overdue), "Overdue", "Expected date passed, under 6 months"),
-        (str(fresh), "New this run", "Inserted by the latest sync"),
+        (str(fresh), "New in 2026", "Added in the 2026 sweeps"),
         (str(needs), "Needs a contact", "No working-level contact yet"),
-        (str(len(active_drops)), "In Archive", "Dropped leads and editions"),
+        (str(len(active_drops)), "In Archive", f"{n_auto} lapsed (auto), {len(active_drops) - n_auto} dropped by Sales"),
     ]
     for start in (0, 3):
         columns = st.columns(3)
         for column, (value, label, detail) in zip(columns, metrics[start : start + 3]):
             column.metric(label, value, help=detail)
     st.caption(
-        "Sorted by the next publication date. Contact now is within 60 days, coming up is 61–120 days, "
-        "and overdue means that date has passed. A series more than six months overdue is marked likely lapsed "
-        "until someone drops it. Dropped leads stay in the Archive across syncs."
+        "Next expected edition within 60 days is contact now, and 61–120 days is coming up. "
+        "Dropped leads and series auto-archived as lapsed are not shown. Below-threshold series stay on Leads."
     )
-    rows = [lead for lead in leads if on_today_list(lead["next_p"], lead["tier"], model["today"])]
+    rows = [
+        lead
+        for lead in outreach
+        if on_today_list(lead["next_p"], lead["tier"], model["today"])
+    ]
     rows.sort(key=lambda lead: (0 if (days(lead) or 0) <= 120 else 1, days(lead) if days(lead) is not None else 10**9))
     if not rows:
         st.info("Nothing is due in the next 120 days, and there is no Tier 1 series further out.")
@@ -390,22 +397,47 @@ def render_today(model: dict) -> None:
         st.rerun()
 
 
+def _enum_values(field: str) -> list[str]:
+    path = Path(__file__).resolve().parents[1] / "data" / "radar-enum-values.json"
+    if not path.is_file():
+        return []
+    payload = json.loads(path.read_text())
+    values = []
+    for item in payload.get(field) or []:
+        if item:
+            values.append(str(item))
+    return values
+
+
 def _filter_widgets(model: dict) -> dict:
     firms = ["All", *sorted({lead["company"] for lead in model["leads"]})]
-    practices = ["All", *sorted({lead["practice"] for lead in model["leads"] if lead["practice"]})]
-    statuses = ["All", *sorted({lead["status_label"] for lead in model["leads"]})]
-    for label in ("Active", "Partner"):
+    practices = sorted(
+        {lead["practice"] for lead in model["leads"] if lead["practice"]} | set(_enum_values("series.practice"))
+    )
+    practices = ["All", *practices]
+    statuses = ["All", "Active", "Below threshold", "Partner"]
+    for label in sorted({lead["status_label"] for lead in model["leads"]}):
         if label not in statuses:
             statuses.append(label)
+    regions = ["All", "Global", "US", "UK", "Europe"]
+    for region in sorted(
+        {lead["region"] for lead in model["leads"] if lead["region"]} | set(_enum_values("series.region"))
+    ):
+        if region not in regions:
+            regions.append(region)
+    tiers = ["All", "Tier 1", "Tier 2", "Tier 3", "Not yet re-parsed"]
+    for tier in sorted({lead["tier_label"] for lead in model["leads"]}):
+        if tier not in tiers:
+            tiers.append(tier)
     c1, c2, c3, c4 = st.columns(4)
     with c1:
         firm = st.selectbox("Firm", firms, key="firm")
     with c2:
-        tier = st.selectbox("Tier", ["All", "Tier 1", "Tier 2", "Not yet re-parsed"], key="tier")
+        tier = st.selectbox("Tier", tiers, key="tier")
     with c3:
         practice = st.selectbox("Practice", practices, key="practice")
     with c4:
-        region = st.selectbox("Region", ["All", "Global", "US", "UK", "Europe"], key="region")
+        region = st.selectbox("Region", regions, key="region")
     d1, d2, d3, d4 = st.columns(4)
     with d1:
         status = st.selectbox("Status", statuses, key="status")
@@ -463,6 +495,7 @@ def render_leads(model: dict) -> None:
                 "Confidence",
                 "Status",
                 "Sample",
+                "Sample note",
                 "Key finding",
                 "Edition",
                 "Cuts missing",
@@ -649,18 +682,31 @@ def render_archive(model: dict) -> None:
     for lead in model["leads"]:
         for study in lead["studies"]:
             studies[study["study_id"]] = (lead, study)
-    kind = st.segmented_control("Archive", options=["All", "Leads", "Editions"], key="archive_kind", default="All") or "All"
-    reason = st.selectbox("Reason", ["All", *REASONS], key="archive_reason")
+    n_auto = sum(1 for row in active if row["reason"] == "Lapsed (auto)")
+    n_sales = len(active) - n_auto
+    c1, c2, c3 = st.columns(3)
+    c1.metric("In Archive", len(active))
+    c2.metric("Lapsed (auto)", n_auto, help="More than 6 months overdue")
+    c3.metric("Dropped by Sales", n_sales)
+    bucket = st.segmented_control(
+        "Archive",
+        options=["All", "Lapsed (auto)", "Dropped by Sales"],
+        key="arch_bucket",
+        default="All",
+    ) or "All"
     visible = []
     for drop in active:
-        if reason != "All" and drop["reason"] != reason:
+        auto = drop["reason"] == "Lapsed (auto)"
+        if bucket == "Lapsed (auto)" and not auto:
             continue
-        if kind == "Leads" and drop["entity_type"] != "series":
-            continue
-        if kind == "Editions" and drop["entity_type"] != "study":
+        if bucket == "Dropped by Sales" and auto:
             continue
         visible.append(drop)
-    st.caption("Restore puts an item back exactly as it was, including pipeline stage, owner, notes, and dates.")
+    visible.sort(key=lambda row: (row.get("dropped_at") or "", row["drop_id"]), reverse=True)
+    st.caption(
+        "Series more than six months past the expected edition are filed here as Lapsed (auto). "
+        "Restore puts an item back exactly as it was, pipeline stage included. A later sync will not file it again."
+    )
     if not visible:
         st.info("Nothing here yet.")
         return
@@ -670,9 +716,8 @@ def render_archive(model: dict) -> None:
             lead = leads.get(drop["entity_id"])
             records.append(
                 {
-                    "Kind": "Lead",
                     "Company": lead["company"] if lead else "",
-                    "Item": lead["name"] if lead else str(drop["entity_id"]),
+                    "Series": lead["name"] if lead else str(drop["entity_id"]),
                     "Tier": lead["tier_label"] if lead else "",
                     "Next expected": format_date(lead["next_p"], lead["next_p_precision"]) if lead else "",
                     "Dropped on": format_date(drop["dropped_at"]),
@@ -688,9 +733,8 @@ def render_archive(model: dict) -> None:
             study = found[1] if found else None
             records.append(
                 {
-                    "Kind": "Edition",
                     "Company": lead["company"] if lead else "",
-                    "Item": (study.get("title") if study else None) or "Edition",
+                    "Series": (study.get("title") if study else None) or "Edition",
                     "Tier": lead["tier_label"] if lead else "",
                     "Next expected": format_date(study.get("p_date"), study.get("date_precision")) if study else "",
                     "Dropped on": format_date(drop["dropped_at"]),
@@ -734,11 +778,19 @@ def render_exports(model: dict) -> None:
     )
     current = pd.DataFrame(lead_records(chosen, business))
     sheets = everything_sheets(model)
+    sales = {name: sheets[name] for name in ("Pipeline", "Archive", "Contact log") if name in sheets}
+    if "Contact log" not in sales:
+        from lead_desk.queries import fetch_all
+
+        with get_engine().connect() as conn:
+            logged = fetch_all(conn, "SELECT * FROM contact_log ORDER BY contact_date, contact_id")
+        sales["Contact log"] = pd.DataFrame(logged)
     stamp = model["today"].isoformat()
+    mime_xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     c1, c2, c3, c4 = st.columns(4)
     with c1:
         st.download_button(
-            "Current view (CSV)",
+            "Export current view (CSV)",
             data=csv_bytes(current),
             file_name=f"weevr-leads-{stamp}.csv",
             mime="text/csv",
@@ -746,24 +798,24 @@ def render_exports(model: dict) -> None:
         )
     with c2:
         st.download_button(
-            "Current view (Excel)",
-            data=xlsx_bytes({"Leads": current}),
-            file_name=f"weevr-leads-{stamp}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Export full workbook (radar.xlsx)",
+            data=xlsx_bytes(sheets),
+            file_name="radar.xlsx",
+            mime=mime_xlsx,
         )
     with c3:
         st.download_button(
-            "Everything (Excel)",
-            data=xlsx_bytes(sheets),
-            file_name=f"weevr-lead-desk-{stamp}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Export simple workbook",
+            data=xlsx_bytes({"Leads": current}),
+            file_name="radar-simple.xlsx",
+            mime=mime_xlsx,
         )
     with c4:
         st.download_button(
-            "Everything (CSV zip)",
-            data=zip_csv(sheets),
-            file_name=f"weevr-lead-desk-{stamp}.zip",
-            mime="application/zip",
+            "Export pipeline, archive and contact log",
+            data=xlsx_bytes(sales),
+            file_name=f"weevr-sales-{stamp}.xlsx",
+            mime=mime_xlsx,
         )
     st.subheader("Sync runs")
     if not model["runs"]:

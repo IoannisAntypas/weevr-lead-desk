@@ -20,7 +20,7 @@ def main() -> int:
         return 1
     try:
         apply_migrations(url)
-        summary = seed_database(url)
+        summary = seed_database(url, demo=True)
     except Exception as exc:
         sys.stderr.write(redact(url, f"{exc}\n"))
         return 1

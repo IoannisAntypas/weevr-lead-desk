@@ -57,14 +57,9 @@ streamlit run streamlit_app.py
 
 The app listens on port 8765. Sample dates are anchored to 20 November 2026, which is why the Today buckets line up when you run it around that day. Later, the same dates simply move between Contact now, Coming up, and Overdue.
 
-For a local sign-in, put these users in `.streamlit/secrets.toml` and generate fresh hashes. Do not reuse these passwords on Neon or Streamlit Cloud.
+The desk reads users only from secrets. The real accounts are `yiannis@weevr.io` (Yiannis, admin) and `gurpreet@weevr.io` (Gurpreet, member). Paste bcrypt hashes into `.streamlit/secrets.toml`. Nothing in git contains a hash or a password.
 
-| Email | Password | Role |
-| --- | --- | --- |
-| yiannis@weevr.example | local-dev-yiannis | admin |
-| partner@weevr.example | local-dev-partner | sales |
-
-The partner name in the sample seed is Riley Chen. That person is fictional.
+For a laptop database, start from `.streamlit/secrets.local.example.toml`, which uses `yiannis@weevr.example` and `gurpreet@weevr.example`. Generate the hashes locally and do not reuse that password on Neon.
 
 Tests need the second database:
 
@@ -84,16 +79,16 @@ DATABASE_URL_UNPOOLED = "postgresql://USER:PASSWORD@ep-EXAMPLE.eu-west-2.aws.neo
 session_timeout_minutes = 120
 
 [[users]]
-email = "yiannis@example.com"
-name = "Yiannis Antypas"
-password_hash = "$2b$..."
+email = "yiannis@weevr.io"
+name = "Yiannis"
+password_hash = "PASTE_BCRYPT_HASH"
 role = "admin"
 
 [[users]]
-email = "partner@example.com"
-name = "Sales Partner"
-password_hash = "$2b$..."
-role = "sales"
+email = "gurpreet@weevr.io"
+name = "Gurpreet"
+password_hash = "PASTE_BCRYPT_HASH"
+role = "member"
 ```
 
 `python scripts/hash_password.py` prompts twice and prints a bcrypt hash. It does not print the password. Idle sessions end after `session_timeout_minutes` (120 by default). Any click or edit resets the clock.
@@ -112,9 +107,10 @@ There are two locks, and both stay:
 
 ```bash
 python scripts/migrate.py
+python scripts/migrate.py --transport neon-http
 ```
 
-The runner applies every file in `migrations/` once and records it in `schema_migrations`. It takes an advisory lock, so two copies starting together do not collide. The app also applies pending migrations on startup, using the unpooled URL, and retries while the compute is waking up.
+The runner applies every file in `migrations/` once and records it in `schema_migrations`. It takes an advisory lock, so two copies starting together do not collide. `--transport neon-http` sends that same SQL as one HTTPS batch, for a machine that cannot finish a Postgres handshake. The app also applies pending migrations on startup with psycopg on the unpooled URL, and retries while the compute is waking up.
 
 Neon scale-to-zero: the app shows **Waking the database…**, retries with backoff, and uses SQLAlchemy `pool_pre_ping` so a slept connection is not reused. The sync commands print the same waking line on retry.
 
@@ -145,7 +141,9 @@ Primary keys are the Study Radar ids (`company_id`, `series_id`, `study_id`, `pe
 
 Rows that disappear from `radar.db` are not deleted. A dropped lead stays in `drops` until someone restores it. Sync does not touch that table, so a later run cannot bring it back.
 
-**New this run** means `first_seen_run_id` equals the latest finished `sync_runs.run_id`. It is not the same field as `new_in_2026`, which Study Radar fills itself.
+**New in 2026** on Today is the Study Radar column `new_in_2026`. **New this run** on a lead means `first_seen_run_id` equals the latest finished `sync_runs.run_id`.
+
+Series more than six months past `next_p` are filed in the Archive as Lapsed (auto) by Study Radar (auto). Restoring one leaves a drop row, so the next sync and the next page load do not file it again.
 
 Urgency uses `series.next_p`: 0–60 days is Contact now, 61–120 is Coming up, a past date inside six months is Overdue, and older than that is Overdue (likely lapsed). The desk does not auto-archive those. Someone drops them, with a reason, if they should leave the list. Opportunity windows are shown on the lead; they do not sort Today.
 

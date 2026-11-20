@@ -11,7 +11,7 @@ from sqlalchemy import create_engine
 
 from lead_desk.actions import drop_entity, log_contact, save_pipeline
 from lead_desk.urls import to_libpq, to_sqlalchemy
-from sync.sqlite_io import write_radar_sqlite
+from sync.sqlite_io import write_radar_sqlite, write_schema_sqlite
 from sync.upsert import upsert_radar
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,10 +48,81 @@ def _already_seeded(url: str) -> bool:
     return bool(row and row[0])
 
 
-def seed_database(database_url: str, data: dict | None = None, *, force: bool = False) -> dict:
+def _demo_human(database_url: str, data: dict) -> None:
+    """A few saved edits so a local desk is not an empty pipeline."""
+    person = next(
+        (
+            row
+            for row in data["people"]
+            if row.get("series_id") == 14 and row.get("contact_group") == "A"
+        ),
+        None,
+    )
+    company = next((row for row in data["companies"] if person and row["company_id"] == person["company_id"]), None)
+    yiannis = {"email": "yiannis@weevr.io", "name": "Yiannis", "role": "admin"}
+    gurpreet = {"email": "gurpreet@weevr.io", "name": "Gurpreet", "role": "member"}
+    engine = create_engine(to_sqlalchemy(database_url), pool_pre_ping=True)
+    with engine.begin() as conn:
+        save_pipeline(
+            conn,
+            yiannis,
+            1,
+            "Weevr",
+            {
+                "stage": "Meeting",
+                "owner": "Yiannis",
+                "notes": "Ask for the regional cut before the next edition.",
+                "contacted_date": "2026-11-12",
+                "meeting_date": "2026-11-24",
+            },
+        )
+        save_pipeline(
+            conn,
+            gurpreet,
+            14,
+            "Weevr",
+            {
+                "stage": "Contacted",
+                "owner": "Gurpreet",
+                "notes": "Sent the pulse note.",
+                "contacted_date": "2026-11-10",
+            },
+        )
+        if person and company:
+            log_contact(
+                conn,
+                gurpreet,
+                name=person["name"],
+                contact_date="2026-11-10",
+                business="Weevr",
+                person_id=person["person_id"],
+                series_id=14,
+                company_id=company["company_id"],
+                company=company["name"],
+                note="Sent the pulse note.",
+            )
+        drop_entity(
+            conn,
+            gurpreet,
+            entity_type="series",
+            entity_id=4,
+            reason="Not relevant",
+            note="They run this research in-house.",
+        )
+
+
+def seed_database(database_url: str, data: dict | None = None, *, force: bool = False, demo: bool = False) -> dict:
     data = data or load_sample()
     if not force and _already_seeded(database_url):
         raise RuntimeError("This database already has a sync run. Refusing to seed it again.")
+    if "seed" not in data:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sample.db"
+            write_schema_sqlite(path, data)
+            summary = upsert_radar(path, database_url, sleeper=lambda _s: None, source="sample-data.json")
+        if demo:
+            _demo_human(database_url, data)
+        return {"first": summary, "second": summary}
     seed = data["seed"]
     first_ids = set(seed["first_run_series_ids"])
     all_ids = {row["series_id"] for row in data["series"]}

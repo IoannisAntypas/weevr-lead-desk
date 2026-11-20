@@ -121,7 +121,55 @@ TABLES = [
         ],
         "known": ["radar_status"],
     },
+    {
+        "key": "sources",
+        "table": "sources",
+        "staging": "staging_sources",
+        "pk": "source_id",
+        "cols": [
+            ("source_id", "bigint"),
+            ("company_id", "bigint"),
+            ("url", "text"),
+            ("type", "text"),
+            ("practice", "text"),
+            ("region", "text"),
+            ("works", "text"),
+            ("last_read", "date"),
+        ],
+        "known": [],
+    },
+    {
+        "key": "log",
+        "table": "log",
+        "staging": "staging_log",
+        "pk": "log_id",
+        "cols": [
+            ("log_id", "bigint"),
+            ("date", "text"),
+            ("company", "text"),
+            ("url", "text"),
+            ("message", "text"),
+        ],
+        "known": [],
+    },
+    {
+        "key": "meta",
+        "table": "meta",
+        "staging": "staging_meta",
+        "pk": "key",
+        "cols": [
+            ("key", "text"),
+            ("value", "text"),
+        ],
+        "known": [],
+    },
 ]
+
+
+def ident(name: str) -> str:
+    if name in {"key", "date"}:
+        return f'"{name}"'
+    return name
 
 RUN = "(SELECT run_id FROM _run)"
 HUMAN_TABLES = ("pipeline", "contact_log", "drops", "audit_log")
@@ -152,7 +200,7 @@ def _insert_chunk(staging: str, cols: list[tuple[str, str]], rows: list[dict]) -
             params.append(_value(row, name))
             index += 1
         groups.append("(" + ", ".join(placeholders) + ")")
-    names = ", ".join(name for name, _ in cols)
+    names = ", ".join(ident(name) for name, _ in cols)
     sql = f"INSERT INTO {staging} ({names}) VALUES " + ", ".join(groups)
     return sql, params
 
@@ -160,14 +208,15 @@ def _insert_chunk(staging: str, cols: list[tuple[str, str]], rows: list[dict]) -
 def _merge_sql(spec: dict) -> tuple[str, str]:
     table = spec["table"]
     staging = spec["staging"]
-    pk = spec["pk"]
-    data_cols = [name for name, _ in spec["cols"] if name != pk]
+    pk = ident(spec["pk"])
+    data_cols = [ident(name) for name, _ in spec["cols"] if name != spec["pk"]]
     known = set(spec["known"])
     insert_exprs = []
     set_exprs = []
     diff_exprs = []
     for name in data_cols:
-        if name in known:
+        raw = name.strip('"')
+        if raw in known:
             insert_exprs.append(f"CASE WHEN s.{name}_known THEN s.{name} ELSE NULL END")
             set_exprs.append(f"{name} = CASE WHEN s.{name}_known THEN s.{name} ELSE e.{name} END")
             diff_exprs.append(f"(s.{name}_known AND e.{name} IS DISTINCT FROM s.{name})")
@@ -198,7 +247,7 @@ def _merge_sql(spec: dict) -> tuple[str, str]:
 def _count_exprs(spec: dict) -> tuple[str, str, str]:
     table = spec["table"]
     staging = spec["staging"]
-    pk = spec["pk"]
+    pk = ident(spec["pk"])
     new = (
         f"(SELECT count(*) FROM {table} e JOIN {staging} s ON e.{pk} = s.{pk} "
         f"WHERE e.first_seen_run_id = {RUN})"
@@ -230,7 +279,7 @@ def build_statements(data: dict, source: str) -> list[tuple[str, list]]:
     ]
     for spec in TABLES:
         cols = _staging_cols(spec)
-        definitions = ", ".join(f"{name} {pg_type}" for name, pg_type in cols)
+        definitions = ", ".join(f"{ident(name)} {pg_type}" for name, pg_type in cols)
         statements.append(
             (f"CREATE TEMP TABLE {spec['staging']} ({definitions}) ON COMMIT DROP", [])
         )

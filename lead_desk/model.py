@@ -202,8 +202,17 @@ def filter_leads(
     return chosen
 
 
+TYPE_LABELS = {
+    "annual": "Every year",
+    "twice a year": "Twice a year",
+    "single": "One-off so far",
+    "irregular": "Irregular",
+    "always-on": "Always on",
+}
+
+
 def how_often(lead: dict) -> str:
-    kind = lead.get("type") or ""
+    kind = TYPE_LABELS.get(lead.get("type") or "", lead.get("type") or "")
     cycle = lead.get("cycle_months")
     if kind and cycle:
         return f"{kind} · every {cycle} months"

@@ -1,14 +1,13 @@
-"""Apply migrations/*.sql with psycopg on the unpooled URL."""
+"""Apply migrations/*.sql with psycopg or Neon's HTTPS SQL endpoint."""
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
-import psycopg
-
-from lead_desk.retry import retry
-from lead_desk.urls import migration_database_url, redact, to_libpq
+from lead_desk.urls import migration_database_url, redact
+from sync.transport import make_transport
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "migrations"
@@ -35,53 +34,65 @@ def split_sql(sql: str) -> list[str]:
     return parts
 
 
-def apply_migrations(database_url: str, migrations_dir: Path | None = None) -> list[str]:
+def apply_migrations(
+    database_url: str,
+    migrations_dir: Path | None = None,
+    *,
+    transport: str = "psycopg",
+    http_post=None,
+) -> list[str]:
+    """Apply pending SQL files in one transaction.
+
+    ``transport`` is ``psycopg`` or ``neon-http``. The HTTPS transport is what
+    you use from a machine that cannot complete a Postgres handshake.
+    """
     folder = migrations_dir or MIGRATIONS
-    url = to_libpq(database_url)
-    applied: list[str] = []
-
-    def connect():
-        return psycopg.connect(url, connect_timeout=10)
-
-    conn = retry(connect, retry_on=(psycopg.OperationalError,))
-    try:
-        with conn.transaction():
-            conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
-            conn.execute(
+    client = make_transport(transport, database_url, http_post=http_post)
+    client.run_transaction(
+        [
+            (
                 """
                 CREATE TABLE IF NOT EXISTS schema_migrations (
                     filename TEXT PRIMARY KEY,
                     applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
                 )
-                """
+                """,
+                [],
             )
-            have = {row[0] for row in conn.execute("SELECT filename FROM schema_migrations").fetchall()}
-            for path in sorted(folder.glob("*.sql")):
-                if path.name in have:
-                    continue
-                for statement in split_sql(path.read_text()):
-                    conn.execute(statement)
-                conn.execute(
-                    "INSERT INTO schema_migrations (filename) VALUES (%s)",
-                    (path.name,),
-                )
-                applied.append(path.name)
-        conn.commit()
-    finally:
-        conn.close()
-    return applied
+        ]
+    )
+    found = client.run_transaction(
+        [("SELECT filename FROM schema_migrations", [])],
+        read_only=True,
+    )
+    have = {row["filename"] for row in found[0].rows}
+    pending = [path for path in sorted(folder.glob("*.sql")) if path.name not in have]
+    if not pending:
+        return []
+    statements: list[tuple[str, list]] = [("SELECT pg_advisory_xact_lock($1::bigint)", [LOCK_KEY])]
+    for path in pending:
+        for statement in split_sql(path.read_text()):
+            statements.append((statement, []))
+        statements.append(
+            ("INSERT INTO schema_migrations (filename) VALUES ($1::text)", [path.name])
+        )
+    client.run_transaction(statements)
+    return [path.name for path in pending]
 
 
 def main(argv: list[str] | None = None) -> int:
-    del argv
-    url = migration_database_url()
+    parser = argparse.ArgumentParser(description="Apply migrations/*.sql to Postgres.")
+    parser.add_argument("--database-url", default=None)
+    parser.add_argument("--transport", choices=["psycopg", "neon-http"], default="psycopg")
+    args = parser.parse_args(argv)
+    url = args.database_url or migration_database_url()
     if not url:
         sys.stderr.write(
             "Set DATABASE_URL_UNPOOLED (preferred) or DATABASE_URL before running migrations.\n"
         )
         return 1
     try:
-        applied = apply_migrations(url)
+        applied = apply_migrations(url, transport=args.transport)
     except Exception as exc:
         sys.stderr.write(redact(url, f"Migration failed: {exc}\n"))
         return 1

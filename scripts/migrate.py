@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply SQL migrations to the unpooled Neon database."""
+"""Apply SQL migrations with psycopg or --transport neon-http."""
 
 from __future__ import annotations
 
