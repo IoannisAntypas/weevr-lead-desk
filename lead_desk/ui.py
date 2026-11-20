@@ -12,9 +12,12 @@ from lead_desk.db import get_engine
 from lead_desk.model import build_model, live_leads
 from lead_desk.queries import load_desk
 from lead_desk.urls import lookup_setting
-from lead_desk.views import render_archive, render_exports, render_leads, render_people, render_pipeline, render_today
+from lead_desk.outreach_view import render_outreach
+from lead_desk.views import render_archive, render_audit, render_exports, render_leads, render_people, render_pipeline, render_today
 
-VIEWS = ["Today", "Leads", "Pipeline", "People", "Archive", "Exports"]
+MAIN_VIEWS = ["Outreach", "Pipeline", "Research"]
+MORE_VIEWS = ["Today", "People", "Archive", "Exports", "Audit"]
+VIEW_ALIASES = {"Leads": "Research"}
 
 
 def _users() -> list[dict]:
@@ -81,7 +84,10 @@ def _guard(users: list[dict]) -> dict | None:
 
 def _init_filters() -> None:
     requested = st.query_params.get("view")
-    if requested in VIEWS and "view" not in st.session_state:
+    if requested:
+        requested = VIEW_ALIASES.get(requested, requested)
+    known = set(MAIN_VIEWS + MORE_VIEWS)
+    if requested in known and "view" not in st.session_state:
         st.session_state.view = requested
     lead = st.query_params.get("lead")
     if lead and "selected_series_id" not in st.session_state:
@@ -97,7 +103,12 @@ def _init_filters() -> None:
     st.session_state.setdefault("business", "Weevr")
     st.session_state.setdefault("query", "")
     st.session_state.setdefault("all_cols", False)
-    st.session_state.setdefault("view", "Today")
+    st.session_state.setdefault("view", "Outreach")
+    st.session_state.setdefault("outreach_firm", "All")
+    st.session_state.setdefault("outreach_tier", "All")
+    st.session_state.setdefault("outreach_stage", "All")
+    st.session_state.setdefault("outreach_owner", "All")
+    st.session_state.setdefault("outreach_query", "")
     st.session_state.setdefault("pipe_stage", "New")
     st.session_state.setdefault("people_firm", "All")
     st.session_state.setdefault("people_query", "")
@@ -140,14 +151,6 @@ def main() -> None:
     live = live_leads(model)
     people_count = len(model["people"])
     archive_count = sum(1 for row in model["drops"] if row["active"])
-    labels = {
-        "Today": "Today",
-        "Leads": f"Leads ({len(live)})",
-        "Pipeline": "Pipeline",
-        "People": f"People ({people_count})",
-        "Archive": f"Archive ({archive_count})",
-        "Exports": "Exports and runs",
-    }
     title, who = st.columns([4, 1.4])
     with title:
         st.markdown("# Weevr Lead Desk")
@@ -168,29 +171,79 @@ def main() -> None:
                 for key in ("user", "last_seen"):
                     st.session_state.pop(key, None)
                 st.rerun()
-    view = st.segmented_control(
-        "Section",
-        options=VIEWS,
-        key="view",
-        format_func=lambda name: labels[name],
-        label_visibility="collapsed",
-        width="stretch",
-    )
+    pending = st.session_state.pop("pending_nav", None)
+    if pending in MAIN_VIEWS + MORE_VIEWS:
+        st.session_state.view = pending
+        st.session_state.main_nav = pending if pending in MAIN_VIEWS else None
+    view = st.session_state.get("view") or "Outreach"
+    if view not in MAIN_VIEWS + MORE_VIEWS:
+        view = "Outreach"
+        st.session_state.view = view
+    if "main_nav" not in st.session_state:
+        st.session_state.main_nav = view if view in MAIN_VIEWS else None
+    nav, more = st.columns([5, 1.1])
+    with nav:
+        picked = st.segmented_control(
+            "Section",
+            options=MAIN_VIEWS,
+            key="main_nav",
+            required=False,
+            format_func=lambda name: {
+                "Outreach": "Outreach",
+                "Pipeline": "Pipeline",
+                "Research": f"Research ({len(live)})",
+            }[name],
+            label_visibility="collapsed",
+            width="stretch",
+        )
+    with more:
+        with st.popover("More", width="stretch"):
+            if st.button("Today", key="more-today", width="stretch"):
+                st.session_state.pending_nav = "Today"
+                st.rerun()
+            if st.button(f"People ({people_count})", key="more-people", width="stretch"):
+                st.session_state.pending_nav = "People"
+                st.rerun()
+            if st.button(f"Archive ({archive_count})", key="more-archive", width="stretch"):
+                st.session_state.pending_nav = "Archive"
+                st.rerun()
+            if st.button("Exports & runs", key="more-exports", width="stretch"):
+                st.session_state.pending_nav = "Exports"
+                st.rerun()
+            if st.button("Audit", key="more-audit", width="stretch"):
+                st.session_state.pending_nav = "Audit"
+                st.rerun()
+    if picked in MAIN_VIEWS and picked != view:
+        st.session_state.view = picked
+        st.rerun()
+    view = st.session_state.get("view") or "Outreach"
+    more_labels = {
+        "Today": "Today",
+        "People": "People",
+        "Archive": "Archive",
+        "Exports": "Exports & runs",
+        "Audit": "Audit",
+    }
+    if view in more_labels:
+        st.caption(f"More · {more_labels[view]}")
     if not model["leads"]:
         st.info(
             "No Study Radar data yet. On a machine that can reach Postgres, run "
             "`python -m sync.upsert path/to/radar.db` or `python scripts/seed_sample.py`."
         )
-    view = view or "Today"
-    if view == "Today":
-        render_today(model)
-    elif view == "Leads":
-        render_leads(model)
+    if view == "Outreach":
+        render_outreach(model)
     elif view == "Pipeline":
         render_pipeline(model)
+    elif view == "Research":
+        render_leads(model)
+    elif view == "Today":
+        render_today(model)
     elif view == "People":
         render_people(model)
     elif view == "Archive":
         render_archive(model)
+    elif view == "Audit":
+        render_audit()
     else:
         render_exports(model)

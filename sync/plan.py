@@ -172,7 +172,7 @@ def ident(name: str) -> str:
     return name
 
 RUN = "(SELECT run_id FROM _run)"
-HUMAN_TABLES = ("pipeline", "contact_log", "drops", "audit_log")
+HUMAN_TABLES = ("pipeline", "contact_log", "drops", "audit_log", "outreach")
 
 
 def _value(row: dict, name: str):

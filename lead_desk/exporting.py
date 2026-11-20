@@ -8,7 +8,7 @@ from datetime import date, datetime, timezone
 
 import pandas as pd
 
-from lead_desk.logic import format_date, group_label, is_author, sample_text
+from lead_desk.logic import format_date, group_label, is_author, sample_text, stage_label
 from lead_desk.model import how_often
 
 
@@ -61,6 +61,7 @@ def lead_records(leads: list[dict], business: str) -> list[dict]:
                 "Contact": contact["name"] if contact else "",
                 "Title": (contact or {}).get("title") or "",
                 "Group": group_label(contact.get("contact_group")) if contact else "",
+                "Contact stage": "" if not contact else stage_label((lead.get("contact_stages") or {}).get(business) or 0),
                 "Authors": _authors(lead),
                 "Pipeline": pipeline.get("stage") or "New",
                 "Owner": pipeline.get("owner") or "",
@@ -154,6 +155,7 @@ def everything_sheets(model: dict) -> dict[str, pd.DataFrame]:
             "Series": "; ".join(person["series"]),
             "Count": person["count"],
             "Author on": person["author_on"],
+            "Contact stage": stage_label(person.get("contact_stage") or 0),
             "Contact lock": format_date(person["lock_until"]) if person["lock_until"] else "",
             "LinkedIn": person["linkedin_url"],
         }
