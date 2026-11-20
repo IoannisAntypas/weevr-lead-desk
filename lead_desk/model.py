@@ -12,6 +12,7 @@ from lead_desk.logic import (
     normalize_group,
     on_today_list,
     person_key,
+    person_name_key,
     pick_contact,
     region_match,
     status_label,
@@ -46,6 +47,16 @@ def _pipeline_view(row: dict | None) -> dict:
 def build_model(desk: dict, today: date | None = None) -> dict:
     today = today or date.today()
     companies = {row["company_id"]: row for row in desk["companies"]}
+    locks = locks_from_contacts(desk["contact_log"], today)
+    stage_by_key = {}
+    for row in desk.get("outreach") or []:
+        key = (row.get("company_id"), row.get("name_key") or person_name_key(row.get("person_name")))
+        stage_by_key[key] = int(row.get("contact_stage") or 0)
+
+    def _stage(person: dict | None):
+        if not person:
+            return None
+        return stage_by_key.get((person.get("company_id"), person_name_key(person.get("name"))), 0)
     dropped = {(row["entity_type"], row["entity_id"]) for row in desk["drops"] if row["active"]}
     run_id = latest_run_id(desk["runs"])
     studies: dict[int, list] = {}
@@ -70,6 +81,7 @@ def build_model(desk: dict, today: date | None = None) -> dict:
         latest = (live_editions or edition_rows or [None])[-1]
         series_people = people.get(sid, [])
         archived = ("series", sid) in dropped
+        contacts = {business: pick_contact(series_people, business, locks) for business in BUSINESSES}
         lead = {
             "series_id": sid,
             "company_id": series["company_id"],
@@ -97,13 +109,13 @@ def build_model(desk: dict, today: date | None = None) -> dict:
             "study": latest,
             "archived": archived,
             "urgency": urgency(series.get("next_p"), today),
-            "contacts": {business: pick_contact(series_people, business) for business in BUSINESSES},
+            "contacts": contacts,
+            "contact_stages": {business: _stage(contacts[business]) for business in BUSINESSES},
             "pipeline": {business: _pipeline_view(pipeline.get((sid, business))) for business in BUSINESSES},
             "opportunities": {business: opportunities.get((sid, business)) for business in BUSINESSES},
         }
         leads.append(lead)
 
-    locks = locks_from_contacts(desk["contact_log"], today)
     grouped: dict[tuple, list] = {}
     for person in desk["people"]:
         grouped.setdefault(person_key(person["name"], person["company_id"]), []).append(person)
@@ -139,6 +151,7 @@ def build_model(desk: dict, today: date | None = None) -> dict:
                 "flag": len(series_ids) >= 3,
                 "author_on": sum(1 for item in members if is_author(item)),
                 "lock_until": locks.get(key),
+                "contact_stage": stage_by_key.get((titled["company_id"], person_name_key(titled["name"])), 0),
                 "linkedin_url": next((item.get("linkedin_url") for item in members if item.get("linkedin_url")), ""),
                 "person_ids": [item["person_id"] for item in members],
             }
@@ -151,6 +164,7 @@ def build_model(desk: dict, today: date | None = None) -> dict:
         "locks": locks,
         "runs": desk["runs"],
         "drops": desk["drops"],
+        "outreach": list(desk.get("outreach") or []),
         "companies": list(companies.values()),
     }
 

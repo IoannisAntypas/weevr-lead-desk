@@ -1,0 +1,288 @@
+"""Outreach queue: one card per working-level person, not per series."""
+
+from __future__ import annotations
+
+from datetime import date
+
+from lead_desk.logic import (
+    format_date,
+    group_label,
+    normalize_group,
+    person_key,
+    person_name_key,
+    pick_fallback,
+    sample_text,
+    stage_index,
+)
+from lead_desk.model import how_often
+
+WORKING_GROUPS = {"A", "B", "C", "D"}
+
+
+def _working(person: dict) -> bool:
+    group = normalize_group(person.get("contact_group"))
+    if group not in WORKING_GROUPS:
+        return False
+    return (person.get("status") or "").lower() != "former"
+
+
+def _active_series(lead: dict) -> bool:
+    if lead.get("archived"):
+        return False
+    return (lead.get("status") or "").lower() != "below threshold"
+
+
+def _urgency_key(lead: dict) -> tuple:
+    days = (lead.get("urgency") or {}).get("days")
+    return (days is None, days if days is not None else 0, lead.get("series_id") or 0)
+
+
+def _note(lead: dict, business: str, person_ids: set[int]) -> str:
+    opportunity = (lead.get("opportunities") or {}).get(business) or {}
+    text = (opportunity.get("linkedin_note") or "").strip()
+    if not text:
+        return ""
+    owner = opportunity.get("person_id")
+    if owner is not None and owner not in person_ids:
+        return ""
+    return text
+
+
+def _why(person: dict, series_count: int) -> str:
+    parts = [f"Group {group_label(person.get('contact_group'))}"]
+    budget = (person.get("budget_holder") or "").strip()
+    if budget:
+        parts.append(f"budget holder {budget}")
+    status = (person.get("status") or "").strip()
+    if status and status.lower() != "current":
+        parts.append(status)
+    if (person.get("linkedin_url") or "").strip():
+        parts.append("has LinkedIn")
+    sentence = ", ".join(parts)
+    if series_count > 1:
+        extra = series_count - 1
+        sentence += f". Also on {extra} other series, so one touch covers them"
+    return sentence
+
+
+def _fallback_label(person: dict | None) -> str:
+    if not person:
+        return ""
+    title = (person.get("title") or "").strip()
+    group = group_label(person.get("contact_group"))
+    label = person.get("name") or ""
+    if title:
+        label = f"{label}, {title}"
+    firm = person.get("company_name") or ""
+    if firm:
+        label = f"{label}, {firm}"
+    if group:
+        label = f"{label} ({group})"
+    return label
+
+
+def _hook_text(lead: dict) -> str:
+    study = lead.get("study") or {}
+    edition = format_date(study.get("p_date"), study.get("date_precision"))
+    sample = sample_text(study) if study else "not stated"
+    finding = (study.get("key_finding") or "").strip() or "No finding recorded."
+    when = f" ({edition})" if edition else ""
+    return f"{lead.get('name') or 'Series'}{when}: sample {sample}. {finding}"
+
+
+def _window_text(lead: dict) -> str:
+    often = how_often(lead)
+    nxt = format_date(lead.get("next_p"), lead.get("next_p_precision"))
+    if often and nxt:
+        return f"{often}. Next edition expected {nxt}."
+    if nxt:
+        return f"Next edition expected {nxt}."
+    return often or "No window recorded."
+
+
+def _outreach_index(rows: list[dict]) -> dict[tuple, dict]:
+    found = {}
+    for row in rows or []:
+        key = (row.get("company_id"), row.get("name_key") or person_name_key(row.get("person_name")))
+        found[key] = row
+    return found
+
+
+def _sort_key(card: dict, today: date) -> tuple:
+    snooze = card.get("snooze_until")
+    snoozed = snooze is not None and today <= snooze
+    days = card.get("urgency_days")
+    days_key = days if days is not None else 10**9
+    if snoozed:
+        return (1, snooze.toordinal(), days_key, card.get("name") or "")
+    when = card.get("next_action_at")
+    if when is not None:
+        return (0, when.toordinal(), days_key, card.get("name") or "")
+    return (0, 10**8 + days_key, days_key, card.get("name") or "")
+
+
+def build_queue(model: dict, business: str) -> dict:
+    """Cards for every working-level person, plus series that still need one."""
+    today = model.get("today") or date.today()
+    locks = model.get("locks") or {}
+    saved = _outreach_index(model.get("outreach") or [])
+    grouped: dict[tuple, list[tuple[dict, dict]]] = {}
+    needs = []
+    for lead in model.get("leads") or []:
+        if lead.get("archived"):
+            continue
+        members = [person for person in lead.get("people") or [] if _working(person)]
+        if _active_series(lead) and not members:
+            needs.append(lead)
+        for person in members:
+            if not person_name_key(person.get("name")):
+                continue
+            grouped.setdefault(person_key(person.get("name"), person.get("company_id")), []).append((lead, person))
+
+    cards = []
+    for key, entries in grouped.items():
+        covered = [(lead, person) for lead, person in entries if not lead.get("archived")]
+        active = [(lead, person) for lead, person in covered if _active_series(lead)]
+        if not active:
+            continue
+        active.sort(key=lambda item: _urgency_key(item[0]))
+        hook_lead, hook_person = active[0]
+        person_ids = {person.get("person_id") for _lead, person in covered if person.get("person_id") is not None}
+        fallback = None
+        for lead, _person in active:
+            fallback = pick_fallback(lead.get("people") or [], business, hook_person, locks)
+            if fallback:
+                break
+        record = saved.get((hook_person.get("company_id"), person_name_key(hook_person.get("name")))) or {}
+        edit = record.get("linkedin_draft_edit") if record else None
+        radar = ""
+        for lead, _person in [active[0], *active[1:]]:
+            radar = _note(lead, business, person_ids)
+            if radar:
+                break
+        if edit is not None:
+            draft = edit
+            source = "edit"
+        elif radar:
+            draft = radar
+            source = "radar"
+        else:
+            draft = ""
+            source = "none"
+        pipeline = (hook_lead.get("pipeline") or {}).get(business) or {}
+        also = [lead.get("name") or "" for lead, _person in active[1:]]
+        quiet = [lead.get("name") or "" for lead, _person in covered if not _active_series(lead)]
+        cards.append(
+            {
+                "key": f"{key[1]}:{key[0]}",
+                "company_id": hook_person.get("company_id"),
+                "name_key": person_name_key(hook_person.get("name")),
+                "name": hook_person.get("name") or "",
+                "firm": hook_lead.get("company") or hook_person.get("company_name") or "",
+                "title": hook_person.get("title") or "",
+                "why": _why(hook_person, len(active)),
+                "fallback": fallback,
+                "fallback_label": _fallback_label(fallback),
+                "status": hook_person.get("status") or "",
+                "linkedin_url": next(
+                    (
+                        person.get("linkedin_url")
+                        for _lead, person in covered
+                        if (person.get("linkedin_url") or "").strip()
+                    ),
+                    hook_person.get("linkedin_url") or "",
+                ),
+                "hook_series_id": hook_lead.get("series_id"),
+                "hook_series": hook_lead.get("name") or "",
+                "hook_text": _hook_text(hook_lead),
+                "window_text": _window_text(hook_lead),
+                "also_on": [name for name in also + quiet if name],
+                "series_ids": [lead.get("series_id") for lead, _person in covered if lead.get("series_id") is not None],
+                "person_ids": sorted(person_ids),
+                "chosen_contact_id": hook_person.get("person_id"),
+                "fallback_contact_id": fallback.get("person_id") if fallback else None,
+                "stage": stage_index(record.get("contact_stage") if record else 0),
+                "draft": draft or "",
+                "draft_source": source,
+                "radar_note": radar,
+                "next_action": record.get("next_action"),
+                "next_action_at": record.get("next_action_at"),
+                "snooze_until": record.get("snooze_until"),
+                "li_sent_at": record.get("li_sent_at"),
+                "last_touch_at": record.get("last_touch_at"),
+                "lock_until": locks.get(key),
+                "tier_label": hook_lead.get("tier_label") or "",
+                "owner": pipeline.get("owner"),
+                "urgency_days": (hook_lead.get("urgency") or {}).get("days"),
+                "urgency_label": (hook_lead.get("urgency") or {}).get("label") or "",
+                "company_name": hook_lead.get("company") or "",
+            }
+        )
+    cards.sort(key=lambda card: _sort_key(card, today))
+    needs.sort(key=_urgency_key)
+    return {"cards": cards, "needs_contact": needs, "today": today}
+
+
+def is_snoozed(card: dict, today: date) -> bool:
+    until = card.get("snooze_until")
+    return until is not None and today <= until
+
+
+def followups_due(cards: list[dict], today: date) -> list[dict]:
+    due = []
+    for card in cards:
+        when = card.get("next_action_at")
+        if when is None or is_snoozed(card, today):
+            continue
+        if when <= today:
+            due.append(card)
+    return due
+
+
+def filter_cards(
+    cards: list[dict],
+    *,
+    firm: str = "All",
+    tier: str = "All",
+    stage: str = "All",
+    owner: str = "All",
+    query: str = "",
+) -> list[dict]:
+    needle = query.strip().lower()
+    chosen = []
+    for card in cards:
+        if firm != "All" and card.get("firm") != firm:
+            continue
+        if tier != "All" and card.get("tier_label") != tier:
+            continue
+        if stage != "All" and str(card.get("stage")) != str(stage):
+            continue
+        card_owner = card.get("owner") or ""
+        if owner == "Unassigned" and card_owner:
+            continue
+        if owner not in {"All", "Unassigned"} and card_owner != owner:
+            continue
+        if needle:
+            hay = " ".join(
+                [
+                    card.get("name") or "",
+                    card.get("firm") or "",
+                    card.get("title") or "",
+                    card.get("hook_series") or "",
+                    card.get("hook_text") or "",
+                    card.get("next_action") or "",
+                    " ".join(card.get("also_on") or []),
+                ]
+            ).lower()
+            if needle not in hay:
+                continue
+        chosen.append(card)
+    return chosen
+
+
+def next_step_text(card: dict) -> str:
+    action = card.get("next_action") or "Reach out"
+    when = card.get("next_action_at")
+    if when:
+        return f"{action}, {format_date(when)}"
+    return action

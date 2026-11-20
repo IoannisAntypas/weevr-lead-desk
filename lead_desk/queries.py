@@ -28,6 +28,7 @@ def load_desk(conn) -> dict:
         "pipeline": fetch_all(conn, "SELECT * FROM pipeline"),
         "contact_log": fetch_all(conn, "SELECT * FROM contact_log ORDER BY contact_date, contact_id"),
         "drops": fetch_all(conn, "SELECT * FROM drops ORDER BY dropped_at, drop_id"),
+        "outreach": fetch_all(conn, "SELECT * FROM outreach ORDER BY company_id, name_key"),
         "runs": fetch_all(
             conn,
             """

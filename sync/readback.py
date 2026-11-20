@@ -1,7 +1,7 @@
 """Read human-owned rows back out, keyed by Study Radar ids.
 
 Study Radar calls this before a run so it can see pipeline status, the contact
-log, and drops without writing those columns itself.
+log, drops, and the outreach stage without writing those columns itself.
 """
 
 from __future__ import annotations
@@ -50,6 +50,18 @@ STATEMENTS = [
         """,
         [],
     ),
+    (
+        """
+        SELECT company_id, name_key, person_name, chosen_contact_id, fallback_contact_id,
+               contact_stage, next_action, next_action_at::text AS next_action_at,
+               snooze_until::text AS snooze_until, li_sent_at::text AS li_sent_at,
+               last_touch_at::text AS last_touch_at, linkedin_draft_edit,
+               updated_by, updated_at::text AS updated_at
+        FROM outreach
+        ORDER BY company_id, name_key
+        """,
+        [],
+    ),
 ]
 
 COLUMNS = {
@@ -92,6 +104,22 @@ COLUMNS = {
         "restored_by",
         "restored_at",
     ],
+    "outreach": [
+        "company_id",
+        "name_key",
+        "person_name",
+        "chosen_contact_id",
+        "fallback_contact_id",
+        "contact_stage",
+        "next_action",
+        "next_action_at",
+        "snooze_until",
+        "li_sent_at",
+        "last_touch_at",
+        "linkedin_draft_edit",
+        "updated_by",
+        "updated_at",
+    ],
 }
 
 
@@ -102,6 +130,7 @@ def collect_readback(transport) -> dict:
         "contact_log": results[0].rows,
         "pipeline": results[1].rows,
         "drops": results[2].rows,
+        "outreach": results[3].rows,
     }
     return payload
 

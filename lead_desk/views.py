@@ -25,9 +25,10 @@ from lead_desk.logic import (
     on_today_list,
     parse_date,
     sample_text,
+    stage_label,
 )
 from lead_desk.model import filter_leads, how_often, live_leads
-from lead_desk.queries import audit_for_series
+from lead_desk.queries import audit_for_series, fetch_all
 
 EDIT_FIELDS = ("stage", "owner", "notes", "contacted", "replied", "meeting", "outcome")
 
@@ -235,6 +236,9 @@ def render_detail(lead: dict, business: str, model: dict) -> None:
             person = lead["contacts"][biz]
             st.markdown(f"**{label}:** {_contact_line(person)}")
             if person:
+                stage = (lead.get("contact_stages") or {}).get(biz)
+                if stage is not None:
+                    st.markdown(f"**Contact stage:** {stage_label(stage)}")
                 locked = model["locks"].get(((person["name"] or "").strip().casefold(), str(person["company_id"])))
                 if locked:
                     st.warning(f"{person['name']} is locked until {format_date(locked)}.")
@@ -324,9 +328,16 @@ def render_detail(lead: dict, business: str, model: dict) -> None:
             )
 
 
+def _stage_cell(lead: dict, business: str) -> str:
+    contact = (lead.get("contacts") or {}).get(business)
+    if not contact:
+        return ""
+    return stage_label((lead.get("contact_stages") or {}).get(business) or 0)
+
+
 def _open(series_id: int) -> None:
     st.session_state.selected_series_id = series_id
-    st.session_state.view = "Leads"
+    st.session_state.pending_nav = "Research"
 
 
 def render_today(model: dict) -> None:
@@ -356,7 +367,7 @@ def render_today(model: dict) -> None:
             column.metric(label, value, help=detail)
     st.caption(
         "Next expected edition within 60 days is contact now, and 61–120 days is coming up. "
-        "Dropped leads and series auto-archived as lapsed are not shown. Below-threshold series stay on Leads."
+        "Dropped leads and series auto-archived as lapsed are not shown. Below-threshold series stay on Research."
     )
     rows = [
         lead
@@ -378,6 +389,7 @@ def render_today(model: dict) -> None:
                 "Days": lead["urgency"]["days"],
                 "Main contact (Weevr)": _contact_line(lead["contacts"]["Weevr"]),
                 "Group": group_label(lead["contacts"]["Weevr"].get("contact_group")) if lead["contacts"]["Weevr"] else "",
+                "Contact stage": _stage_cell(lead, "Weevr"),
                 "Pipeline": lead["pipeline"]["Weevr"]["stage"],
             }
             for lead in rows
@@ -502,6 +514,7 @@ def render_leads(model: dict) -> None:
                 "Contact",
                 "Title",
                 "Group",
+                "Contact stage",
                 "Authors",
                 "Pipeline",
                 "Link",
@@ -521,6 +534,7 @@ def render_leads(model: dict) -> None:
                     "Sample": sample_text(lead["study"]),
                     f"Contact ({business})": _contact_line(lead["contacts"][business]),
                     "Group": group_label(lead["contacts"][business].get("contact_group")) if lead["contacts"][business] else "",
+                    "Contact stage": _stage_cell(lead, business),
                     "Pipeline": lead["pipeline"][business]["stage"],
                 }
                 for lead in chosen
@@ -571,6 +585,7 @@ def render_pipeline(model: dict) -> None:
                 "Tier": lead["tier_label"],
                 "Next expected": format_date(lead["next_p"], lead["next_p_precision"]),
                 "Contact (Weevr)": _contact_line(lead["contacts"]["Weevr"]),
+                "Contact stage": _stage_cell(lead, business),
                 "Owner": lead["pipeline"][business]["owner"] or "",
             }
             for lead in rows
@@ -586,7 +601,7 @@ def render_pipeline(model: dict) -> None:
     pipeline_editor(lead, business)
     left, right = st.columns(2)
     with left:
-        if st.button("Open in Leads", key=f"pipe-open-{lead['series_id']}"):
+        if st.button("Open in Research", key=f"pipe-open-{lead['series_id']}"):
             _open(lead["series_id"])
             st.rerun()
     with right:
@@ -627,6 +642,7 @@ def render_people(model: dict) -> None:
                         "Group": ", ".join(person["groups"]),
                         "Series": "; ".join(person["series"]),
                         "Count": person["count"],
+                        "Contact stage": stage_label(person.get("contact_stage") or 0),
                         "Flag": "Covers 3+ series" if person["flag"] else "",
                         "Author on": int(person["author_on"] or 0),
                         "Contact lock (60 days)": f"Locked until {format_date(person['lock_until'])}" if person["lock_until"] else "",
@@ -773,7 +789,7 @@ def render_exports(model: dict) -> None:
     chosen = filter_leads(live_leads(model), **filters)
     business = filters["business"]
     st.caption(
-        f"Current view: {len(chosen)} leads for {business}, using the filters on Leads "
+        f"Current view: {len(chosen)} leads for {business}, using the filters on Research "
         f"({filters['firm']}, {filters['tier']}, {filters['practice']}, {filters['region']}, {filters['status']})."
     )
     current = pd.DataFrame(lead_records(chosen, business))
@@ -834,6 +850,40 @@ def render_exports(model: dict) -> None:
                     "Unchanged": run["unchanged_count"],
                 }
                 for run in model["runs"]
+            ]
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+
+
+def render_audit() -> None:
+    st.caption("Every stage change, pipeline edit, drop, and draft save is listed here with the person who made it.")
+    with get_engine().connect() as conn:
+        rows = fetch_all(
+            conn,
+            """
+            SELECT changed_at, actor_name, actor_email, entity_type, entity_id, field, old_value, new_value
+            FROM audit_log
+            ORDER BY changed_at DESC, audit_id DESC
+            LIMIT 300
+            """,
+        )
+    if not rows:
+        st.info("No edits yet.")
+        return
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {
+                    "When": row["changed_at"],
+                    "Who": row["actor_name"] or row["actor_email"],
+                    "Record": row["entity_type"],
+                    "Field": row["field"],
+                    "Old": row["old_value"] or "",
+                    "New": row["new_value"] or "",
+                }
+                for row in rows
             ]
         ),
         hide_index=True,

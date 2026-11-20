@@ -9,6 +9,24 @@ STAGES = ["New", "Contacted", "Replied", "Meeting", "Won", "Lost", "Not now"]
 REASONS = ["Not relevant", "Wrong contact", "Lapsed", "Already a client", "Other"]
 BUSINESSES = ["Weevr", "Arachne"]
 LOCK_DAYS = 60
+CONTACT_STAGES = [
+    "Not started",
+    "Reached out",
+    "Connected",
+    "Followed up",
+    "Replied",
+    "Meeting",
+]
+# Contact stage moves the deal pipeline forward only. Won, Lost, and Not now stay manual.
+STAGE_TO_PIPELINE = {
+    0: "New",
+    1: "Contacted",
+    2: "Contacted",
+    3: "Contacted",
+    4: "Replied",
+    5: "Meeting",
+}
+PIPELINE_FORWARD = {"New": 0, "Contacted": 1, "Replied": 2, "Meeting": 3}
 GROUP_ORDER = {
     "Weevr": ("A", "B", "C", "D"),
     "Arachne": ("B", "D", "A", "C"),
@@ -101,8 +119,39 @@ def lock_until(contact_dates, today: date, days: int = LOCK_DAYS) -> date | None
     return None
 
 
+def person_name_key(name: str | None) -> str:
+    return (name or "").strip().casefold()
+
+
 def person_key(name: str | None, company_id) -> tuple[str, str]:
-    return ((name or "").strip().casefold(), "" if company_id is None else str(company_id))
+    return (person_name_key(name), "" if company_id is None else str(company_id))
+
+
+def stage_index(stage) -> int:
+    try:
+        index = int(stage or 0)
+    except (TypeError, ValueError):
+        index = 0
+    return min(len(CONTACT_STAGES) - 1, max(0, index))
+
+
+def stage_label(stage) -> str:
+    index = stage_index(stage)
+    return f"{index} {CONTACT_STAGES[index]}"
+
+
+def next_pipeline_stage(current: str | None, contact_stage: int) -> str | None:
+    """Deal stage to write, or None when the pipeline must stay where it is.
+
+    Contact stage never pulls a deal backwards, and it never touches Won,
+    Lost, or Not now.
+    """
+    target = STAGE_TO_PIPELINE[stage_index(contact_stage)]
+    if current not in PIPELINE_FORWARD:
+        return None
+    if PIPELINE_FORWARD[target] <= PIPELINE_FORWARD[current]:
+        return None
+    return target
 
 
 def locks_from_contacts(rows: list[dict], today: date, days: int = LOCK_DAYS) -> dict[tuple[str, str], date]:
@@ -137,12 +186,23 @@ def is_author(person: dict) -> bool:
     return "author" in (person.get("role_in_study") or "").lower()
 
 
-def pick_contact(people: list[dict], business: str) -> dict | None:
-    """Working-level contact. Context and former people are never the main contact.
+def _budget_rank(person: dict) -> int:
+    budget = (person.get("budget_holder") or "").strip().casefold()
+    if budget == "likely":
+        return 0
+    if budget == "possible":
+        return 1
+    return 2
+
+
+def rank_people(people: list[dict], business: str, locks: dict | None = None) -> list[dict]:
+    """Working-level people, best first. Context and former people are left out.
 
     Weevr prefers A, then B, C, D. Arachne prefers B, then D, A, C.
+    Ties break by credited author, budget holder, current status, LinkedIn, then the lock.
     """
     order = GROUP_ORDER.get(business, GROUP_ORDER["Weevr"])
+    locks = locks or {}
     ranked = []
     for person in people:
         group = normalize_group(person.get("contact_group"))
@@ -151,19 +211,39 @@ def pick_contact(people: list[dict], business: str) -> dict | None:
         status = (person.get("status") or "").lower()
         if status == "former":
             continue
+        locked = person_key(person.get("name"), person.get("company_id")) in locks
         ranked.append(
             (
                 order.index(group),
-                0 if status == "current" else 1,
                 0 if is_author(person) else 1,
+                _budget_rank(person),
+                0 if status == "current" else 1,
+                0 if (person.get("linkedin_url") or "").strip() else 1,
+                1 if locked else 0,
                 person.get("name") or "",
+                person.get("person_id") or 0,
                 person,
             )
         )
-    if not ranked:
+    ranked.sort(key=lambda item: item[:8])
+    return [item[-1] for item in ranked]
+
+
+def pick_contact(people: list[dict], business: str, locks: dict | None = None) -> dict | None:
+    """Best working-level contact for one series."""
+    ranked = rank_people(people, business, locks)
+    return ranked[0] if ranked else None
+
+
+def pick_fallback(people: list[dict], business: str, chosen: dict | None, locks: dict | None = None) -> dict | None:
+    """Next working-level person who is not the same human as ``chosen``."""
+    if not chosen:
         return None
-    ranked.sort(key=lambda item: item[:4])
-    return ranked[0][-1]
+    chosen_key = person_key(chosen.get("name"), chosen.get("company_id"))
+    for person in rank_people(people, business, locks):
+        if person_key(person.get("name"), person.get("company_id")) != chosen_key:
+            return person
+    return None
 
 
 def tier_label(tier: str | None) -> str:
