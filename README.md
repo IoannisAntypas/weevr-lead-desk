@@ -52,10 +52,10 @@ Create the tables and load the synthetic sample (two sync runs, so Today shows a
 ```bash
 python scripts/migrate.py
 python scripts/seed_sample.py
-streamlit run streamlit_app.py
+streamlit run streamlit_app.py --server.port 8765
 ```
 
-The app listens on port 8765. Sample dates are anchored to 20 November 2026, which is why the Today buckets line up when you run it around that day. Later, the same dates simply move between Contact now, Coming up, and Overdue.
+That local command listens on port 8765. Sample dates are anchored to 20 November 2026, which is why the Today buckets line up when you run it around that day. Later, the same dates simply move between Contact now, Coming up, and Overdue.
 
 The desk reads users only from secrets. The real accounts are `yiannis@weevr.io` (Yiannis, admin) and `gurpreet@weevr.io` (Gurpreet, member). Paste bcrypt hashes into `.streamlit/secrets.toml`. Nothing in git contains a hash or a password.
 
