@@ -1,0 +1,19 @@
+[server]
+headless = true
+port = 8765
+address = "0.0.0.0"
+fileWatcherType = "none"
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "light"
+primaryColor = "#0F5C5A"
+backgroundColor = "#F6F3EE"
+secondaryBackgroundColor = "#E7E1D6"
+textColor = "#1F1A17"
+font = "sans serif"
+
+[client]
+toolbarMode = "minimal"

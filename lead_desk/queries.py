@@ -1,0 +1,59 @@
+"""Read models for the desk. Sync never calls these to write."""
+
+from __future__ import annotations
+
+from sqlalchemy import text
+
+
+def fetch_all(conn, sql: str, params: dict | None = None) -> list[dict]:
+    result = conn.execute(text(sql), params or {})
+    return [dict(row) for row in result.mappings()]
+
+
+def load_desk(conn) -> dict:
+    return {
+        "companies": fetch_all(conn, "SELECT * FROM companies ORDER BY name"),
+        "series": fetch_all(conn, "SELECT * FROM series ORDER BY name"),
+        "studies": fetch_all(conn, "SELECT * FROM studies ORDER BY p_date, study_id"),
+        "people": fetch_all(
+            conn,
+            """
+            SELECT p.*, c.name AS company_name
+            FROM people p
+            JOIN companies c ON c.company_id = p.company_id
+            ORDER BY p.name, p.person_id
+            """,
+        ),
+        "opportunities": fetch_all(conn, "SELECT * FROM opportunities ORDER BY opp_id"),
+        "pipeline": fetch_all(conn, "SELECT * FROM pipeline"),
+        "contact_log": fetch_all(conn, "SELECT * FROM contact_log ORDER BY contact_date, contact_id"),
+        "drops": fetch_all(conn, "SELECT * FROM drops ORDER BY dropped_at, drop_id"),
+        "runs": fetch_all(
+            conn,
+            """
+            SELECT run_id, started_at, finished_at, source, new_count, updated_count, unchanged_count, detail
+            FROM sync_runs
+            ORDER BY run_id DESC
+            """,
+        ),
+    }
+
+
+def audit_for_series(conn, series_id: int) -> list[dict]:
+    return fetch_all(
+        conn,
+        """
+        SELECT changed_at, actor_name, actor_email, field, old_value, new_value, entity_type
+        FROM audit_log
+        WHERE series_id = :series_id
+        ORDER BY changed_at DESC, audit_id DESC
+        """,
+        {"series_id": series_id},
+    )
+
+
+def latest_run_id(runs: list[dict]) -> int | None:
+    finished = [row["run_id"] for row in runs if row.get("finished_at")]
+    if not finished:
+        return None
+    return max(finished)
