@@ -10,8 +10,10 @@ from lead_desk.queries import audit_for_series, load_desk
 from lead_desk.urls import to_sqlalchemy
 from sync.readback import collect_readback
 from sync.transport import PsycopgTransport
+from sync.plan import build_statements
+from sync.sqlite_io import load_radar_sqlite, write_radar_sqlite
 from sync.upsert import upsert_radar
-from tests.fixtures import USER, write_base, write_changed
+from tests.fixtures import USER, base_radar, write_base, write_changed
 
 
 def _engine(url):
@@ -103,6 +105,45 @@ def test_upsert_preserves_human_fields(db_url, tmp_path: Path):
     assert payload["pipeline"][0]["notes"] == "Bring the one-pager"
     assert payload["contact_log"][0]["person_id"] == 1
     assert payload["contact_log"][0]["series_id"] == 1
+
+
+def test_upsert_sql_leaves_opportunity_notes_alone():
+    sql = "\n".join(statement for statement, _params in build_statements({}, "radar.db")).lower()
+    assert "notes" not in sql
+
+
+def test_upsert_preserves_opportunity_notes(db_url, tmp_path: Path):
+    upsert_radar(write_base(tmp_path / "v1.db"), db_url, sleeper=lambda _s: None)
+    with psycopg.connect(db_url) as conn:
+        conn.execute("UPDATE opportunities SET notes = 'Keep this note'")
+        conn.commit()
+    changed = base_radar()
+    changed["opportunities"][0]["notes"] = "DO_NOT_COPY"
+    changed["opportunities"][0]["email_subject"] = "Updated subject"
+    second = tmp_path / "v2.db"
+    write_radar_sqlite(second, changed)
+    upsert_radar(second, db_url, sleeper=lambda _s: None)
+    row = _rows(db_url, "SELECT notes, email_subject FROM opportunities")[0]
+    assert row["notes"] == "Keep this note"
+    assert row["email_subject"] == "Updated subject"
+
+
+def test_window_statuses_import(tmp_path: Path):
+    for status in ("late: contact quickly", "overdue", "lapsed"):
+        data = base_radar()
+        data["opportunities"][0]["status"] = status
+        path = tmp_path / f"{status.replace(':', '').replace(' ', '-')}.db"
+        write_radar_sqlite(path, data)
+        loaded = load_radar_sqlite(path)["opportunities"][0]
+        assert loaded["radar_status"] == status
+        assert loaded["radar_status_known"] is True
+    pipeline = base_radar()
+    pipeline["opportunities"][0]["status"] = "Contacted"
+    path = tmp_path / "pipeline.db"
+    write_radar_sqlite(path, pipeline)
+    loaded = load_radar_sqlite(path)["opportunities"][0]
+    assert loaded["radar_status"] is None
+    assert loaded["radar_status_known"] is False
 
 
 def test_drops_persist_across_resync(db_url, tmp_path: Path):

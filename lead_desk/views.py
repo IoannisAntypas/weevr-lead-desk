@@ -22,6 +22,7 @@ from lead_desk.logic import (
     is_author,
     linkedin_href,
     normalize_group,
+    window_status_label,
     on_today_list,
     parse_date,
     sample_text,
@@ -185,13 +186,15 @@ def _contact_line(person: dict | None) -> str:
         return "No working-level contact yet"
     title = person.get("title") or ""
     group = group_label(person.get("contact_group"))
-    return f"{person['name']}" + (f" · {title}" if title else "") + (f" · {group}" if group else "")
+    moved = " · moved" if (person.get("status") or "").strip().casefold() == "moved" else ""
+    return f"{person['name']}" + (f" · {title}" if title else "") + (f" · {group}" if group else "") + moved
 
 
 def _person_markdown(person: dict) -> str:
     title = person.get("title") or ""
     author = " · author" if is_author(person) else ""
-    label = person["name"] + (f" ({title})" if title else "") + author
+    moved = " · moved" if (person.get("status") or "").strip().casefold() == "moved" else ""
+    label = person["name"] + (f" ({title})" if title else "") + author + moved
     href = linkedin_href(person.get("linkedin_url"))
     if href:
         return f"[{label}]({href})"
@@ -259,7 +262,7 @@ def render_detail(lead: dict, business: str, model: dict) -> None:
         if draft.get("window_start") or draft.get("window_end"):
             window = (
                 f"Window {format_date(draft.get('window_start'))} – {format_date(draft.get('window_end'))}"
-                + (f" · {draft.get('radar_status')}" if draft.get("radar_status") else "")
+                + (f" · {window_status_label(draft.get('radar_status'))}" if draft.get("radar_status") else "")
             )
             st.caption(window)
         st.text_input("Subject", value=draft.get("email_subject") or "", disabled=True, key=f"subj-{lead['series_id']}-{business}")
@@ -637,6 +640,7 @@ def render_people(model: dict) -> None:
                         "Series": "; ".join(person["series"]),
                         "Count": person["count"],
                         "Contact stage": stage_label(person.get("contact_stage") or 0),
+                        "Status": person.get("status_label") or "",
                         "Flag": "Covers 3+ series" if person["flag"] else "",
                         "Author on": int(person["author_on"] or 0),
                         "Contact lock (60 days)": f"Locked until {format_date(person['lock_until'])}" if person["lock_until"] else "",
