@@ -25,7 +25,7 @@ def _working(person: dict) -> bool:
     group = normalize_group(person.get("contact_group"))
     if group not in WORKING_GROUPS:
         return False
-    return (person.get("status") or "").lower() != "former"
+    return (person.get("status") or "").lower() not in {"former", "moved"}
 
 
 def _active_series(lead: dict) -> bool:

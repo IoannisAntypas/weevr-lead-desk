@@ -6,7 +6,15 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 
-WINDOW_STATUSES = {"scheduled", "coming up", "contact now", "missed"}
+WINDOW_STATUSES = {
+    "scheduled",
+    "coming up",
+    "contact now",
+    "missed",
+    "late: contact quickly",
+    "overdue",
+    "lapsed",
+}
 
 # Column order matches migrations/001_init.sql, without sync bookkeeping.
 COMPANY_COLS = ["company_id", "name", "tier", "segment", "hq_country", "census_date"]

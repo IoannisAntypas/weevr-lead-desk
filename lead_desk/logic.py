@@ -234,7 +234,7 @@ def rank_people(people: list[dict], business: str, locks: dict | None = None) ->
         if group not in order:
             continue
         status = (person.get("status") or "").lower()
-        if status == "former":
+        if status in {"former", "moved"}:
             continue
         locked = person_key(person.get("name"), person.get("company_id")) in locks
         ranked.append(
@@ -324,6 +324,17 @@ def sample_text(study: dict | None) -> str:
     if note and str(note).strip() and str(note).strip() != shown:
         return f"{shown} · {note}"
     return shown
+
+
+def window_status_label(value: str | None) -> str:
+    """How an opportunity window status should read. Blank stays blank."""
+    if value is None or not str(value).strip():
+        return ""
+    text = str(value).strip()
+    lowered = text.casefold()
+    if lowered == "late: contact quickly":
+        return "Late: contact quickly"
+    return text[:1].upper() + text[1:]
 
 
 def linkedin_href(url: str | None) -> str:

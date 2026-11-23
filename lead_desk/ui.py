@@ -13,10 +13,11 @@ from lead_desk.model import build_model, live_leads
 from lead_desk.queries import load_desk
 from lead_desk.urls import lookup_setting
 from lead_desk.outreach_view import render_outreach
+from lead_desk.quality_view import render_quality
 from lead_desk.views import render_archive, render_audit, render_exports, render_leads, render_people, render_pipeline, render_today
 
 MAIN_VIEWS = ["Outreach", "Pipeline", "Research"]
-MORE_VIEWS = ["Today", "People", "Archive", "Exports", "Audit"]
+MORE_VIEWS = ["Today", "People", "Archive", "Exports", "Audit", "Quality"]
 VIEW_ALIASES = {"Leads": "Research"}
 
 
@@ -208,6 +209,9 @@ def main() -> None:
             if st.button("Audit", key="more-audit", width="stretch"):
                 st.session_state.pending_nav = "Audit"
                 st.rerun()
+            if st.button("Data quality", key="more-quality", width="stretch"):
+                st.session_state.pending_nav = "Quality"
+                st.rerun()
     if picked in MAIN_VIEWS and picked != view:
         st.session_state.view = picked
         st.rerun()
@@ -218,6 +222,7 @@ def main() -> None:
         "Archive": "Archive",
         "Exports": "Exports & runs",
         "Audit": "Audit",
+        "Quality": "Data quality",
     }
     if view in more_labels:
         st.caption(more_labels[view])
@@ -240,5 +245,7 @@ def main() -> None:
         render_archive(model)
     elif view == "Audit":
         render_audit()
+    elif view == "Quality":
+        render_quality(model)
     else:
         render_exports(model)

@@ -151,6 +151,7 @@ def build_model(desk: dict, today: date | None = None) -> dict:
                 "flag": len(series_ids) >= 3,
                 "author_on": sum(1 for item in members if is_author(item)),
                 "lock_until": locks.get(key),
+                "status_label": "Moved" if any((item.get("status") or "").strip().casefold() == "moved" for item in members) else "",
                 "contact_stage": stage_by_key.get((titled["company_id"], person_name_key(titled["name"])), 0),
                 "linkedin_url": next((item.get("linkedin_url") for item in members if item.get("linkedin_url")), ""),
                 "person_ids": [item["person_id"] for item in members],
