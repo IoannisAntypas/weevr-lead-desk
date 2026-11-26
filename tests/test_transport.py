@@ -152,8 +152,9 @@ def test_both_transports_match(db_url, tmp_path: Path):
     assert via_http["pipeline"] == via_pg["pipeline"]
     assert via_http["contact_log"] == via_pg["contact_log"]
     assert len(read_http.calls) == 1
-    assert len(read_http.calls[0]["payload"]["queries"]) == 4
+    assert len(read_http.calls[0]["payload"]["queries"]) == 5
     assert via_http["outreach"] == via_pg["outreach"]
+    assert via_http["outreach_variant"] == via_pg["outreach_variant"]
     assert read_http.calls[0]["headers"]["Neon-Batch-Read-Only"] == "true"
 
 

@@ -19,6 +19,9 @@ from lead_desk.queue import (
     build_queue,
     compact_hook,
     default_open_key,
+    dm_display_text,
+    draft_blocks,
+    is_do_not_send,
     next_step_line,
     primary_action,
     row_label,
@@ -249,6 +252,124 @@ def test_dedupe_is_one_card_per_person_and_keeps_human_draft():
     jane = next(card for card in empty["cards"] if card["name"] == "Jane Doe")
     assert jane["draft"] == ""
     assert jane["draft_source"] == "none"
+
+
+def test_dm_study_comes_from_the_drafted_opportunity():
+    """Two series, one drafted opp. The study on the draft is not the other series."""
+    on_draft = _person(193, "Ada North", 69)
+    on_other = _person(194, "Ada North", 70)
+    other = _lead(70, "Business Resilience Survey", [on_other], note="No draft here", next_p="2026-11-25")
+    other["study"] = {
+        "study_id": 2,
+        "p_date": "2026-11-01",
+        "date_precision": "day",
+        "sample_n": 550,
+        "key_finding": "Resilience budgets are frozen.",
+    }
+    drafted = _lead(69, "AI Impact Survey", [on_draft], note="Fear opener.\n\nThe rest of the note.", next_p="2027-04-01")
+    drafted["studies"] = [
+        {
+            "study_id": 1,
+            "p_date": "2025-01-01",
+            "date_precision": "day",
+            "sample_n": 100,
+            "key_finding": "Old edition finding.",
+        },
+        {
+            "study_id": 9,
+            "p_date": "2026-09-01",
+            "date_precision": "day",
+            "sample_n": 950,
+            "key_finding": "AI budgets moved into one survey.",
+        },
+    ]
+    drafted["study"] = drafted["studies"][0]
+    drafted["opportunities"]["Weevr"].update(
+        {
+            "opp_id": 98,
+            "dm_a": "Fear opener.\n\nThe rest of the note.",
+            "dm_b": "Question opener.\n\nThe rest of the note.",
+            "linkedin_note": "Fear opener.\n\nThe rest of the note.",
+        }
+    )
+    model = {"today": TODAY, "locks": {}, "outreach": [], "leads": [other, drafted]}
+    card = next(item for item in build_queue(model, "Weevr")["cards"] if item["name"] == "Ada North")
+    assert card["hook_series"] == "Business Resilience Survey"
+    assert set(card["series_ids"]) == {69, 70}
+    blocks = draft_blocks(card)
+    assert len(blocks) == 1
+    block = blocks[0]
+    assert block["opp_id"] == 98
+    assert block["series_id"] == 69
+    assert "AI Impact Survey" in block["study_line"]
+    assert "n=950" in block["study_line"]
+    assert "AI budgets moved into one survey." in block["study_line"]
+    assert "550" not in block["study_line"]
+    assert "Resilience" not in block["study_line"]
+    assert "Old edition" not in block["study_line"]
+    assert block["dm_a"] == "Fear opener.\n\nThe rest of the note."
+    assert block["linkedin_note"] == block["dm_a"]
+    assert card["draft"] == block["dm_a"]
+    assert "No draft here" not in card["draft"]
+
+    other["opportunities"]["Weevr"].update({"opp_id": 70, "dm_a": "Other fear.", "dm_b": "Other question."})
+    both = draft_blocks(next(item for item in build_queue(model, "Weevr")["cards"] if item["name"] == "Ada North"))
+    by_opp = {item["opp_id"]: item["study_line"] for item in both}
+    assert set(by_opp) == {98, 70}
+    assert "n=950" in by_opp[98] and "n=550" not in by_opp[98]
+    assert "n=550" in by_opp[70] and "n=950" not in by_opp[70]
+
+
+def test_dm_text_keeps_paragraphs_past_a_short_message():
+    paragraphs = "\n\n".join(["Opener sentence about the survey."] + ["Word " * 80] * 3)
+    assert 1000 < len(paragraphs) < 1500
+    assert dm_display_text(paragraphs) == paragraphs
+    longer = paragraphs + ("\n\n" + ("tail " * 80))
+    assert len(longer) > 1500
+    assert dm_display_text(longer) == longer
+    assert "\n\n" in dm_display_text(longer)
+    six_breaks = "\n".join(f"Paragraph {index}." for index in range(1, 8))
+    assert six_breaks.count("\n") == 6
+    assert dm_display_text(six_breaks) == six_breaks
+
+
+def test_do_not_send_matches_either_phrase():
+    assert is_do_not_send("Duplicate person, do not send")
+    assert is_do_not_send("Please DO NOT SEND")
+    assert is_do_not_send("Flagged do-not-send")
+    assert is_do_not_send("DO-NOT-SEND")
+    assert not is_do_not_send("check sample before sending")
+    assert not is_do_not_send("send the chart")
+    assert not is_do_not_send("")
+    assert not is_do_not_send(None)
+    drafted = _lead(69, "AI Impact Survey", [_person(193, "Ada North", 69)], next_p="2027-04-01")
+    drafted["opportunities"]["Weevr"].update(
+        {
+            "opp_id": 30,
+            "dm_a": "Statement.\n\nMore.",
+            "dm_b": "Question?\n\nMore.",
+            "draft_notes": "Duplicate person, do not send",
+        }
+    )
+    caution = _lead(71, "Sample Check", [_person(195, "Bea North", 71)], next_p="2027-05-01")
+    caution["opportunities"]["Weevr"].update(
+        {
+            "opp_id": 82,
+            "dm_a": "Statement.",
+            "dm_b": "Question?",
+            "draft_notes": "check sample before sending",
+        }
+    )
+    model = {"today": TODAY, "locks": {}, "outreach": [], "leads": [drafted, caution]}
+    cards = {card["name"]: card for card in build_queue(model, "Weevr")["cards"]}
+    blocked = cards["Ada North"]
+    assert blocked["do_not_send"] is True
+    assert row_label(blocked, TODAY).startswith("Do not send")
+    assert draft_blocks(blocked)[0]["draft_notes"] == "Duplicate person, do not send"
+    noted = cards["Bea North"]
+    assert noted["do_not_send"] is False
+    assert not row_label(noted, TODAY).startswith("Do not send")
+    assert draft_blocks(noted)[0]["draft_notes"] == "check sample before sending"
 
 
 def _touch(conn, touch, **extra):

@@ -62,6 +62,20 @@ STATEMENTS = [
         """,
         [],
     ),
+    (
+        """
+        SELECT v.company_id, v.name_key, v.series_id, v.opp_id, o.business,
+               v.variant_assigned, v.variant_sent, v.reply_outcome,
+               v.reply_at::text AS reply_at,
+               v.link_sent_at::text AS link_sent_at,
+               ou.li_sent_at::text AS sent_at
+        FROM outreach_variant v
+        LEFT JOIN opportunities o ON o.opp_id = v.opp_id
+        LEFT JOIN outreach ou ON ou.company_id = v.company_id AND ou.name_key = v.name_key
+        ORDER BY v.company_id, v.name_key, v.series_id
+        """,
+        [],
+    ),
 ]
 
 COLUMNS = {
@@ -120,6 +134,19 @@ COLUMNS = {
         "updated_by",
         "updated_at",
     ],
+    "outreach_variant": [
+        "company_id",
+        "name_key",
+        "series_id",
+        "opp_id",
+        "variant_assigned",
+        "variant_sent",
+        "reply_outcome",
+        "reply_at",
+        "link_sent_at",
+        "business",
+        "sent_at",
+    ],
 }
 
 
@@ -131,6 +158,7 @@ def collect_readback(transport) -> dict:
         "pipeline": results[1].rows,
         "drops": results[2].rows,
         "outreach": results[3].rows,
+        "outreach_variant": results[4].rows,
     }
     return payload
 

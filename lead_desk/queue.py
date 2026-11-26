@@ -158,10 +158,26 @@ def build_queue(model: dict, business: str) -> dict:
         record = saved.get((hook_person.get("company_id"), person_name_key(hook_person.get("name")))) or {}
         edit = record.get("linkedin_draft_edit") if record else None
         radar = ""
-        for lead, _person in [active[0], *active[1:]]:
+        note_lead = None
+        drafted_leads = [
+            lead
+            for lead, _person in covered
+            if not lead.get("archived")
+            and (
+                (((lead.get("opportunities") or {}).get(business) or {}).get("dm_a") or "").strip()
+                or (((lead.get("opportunities") or {}).get(business) or {}).get("dm_b") or "").strip()
+            )
+        ]
+        note_order = drafted_leads or [lead for lead, _person in [active[0], *active[1:]]]
+        for lead in note_order:
             radar = _note(lead, business, person_ids)
+            if not radar:
+                opportunity = (lead.get("opportunities") or {}).get(business) or {}
+                radar = (opportunity.get("dm_a") or "").strip()
             if radar:
+                note_lead = lead
                 break
+        note_fields = _draft_record(note_lead, (note_lead.get("opportunities") or {}).get(business) or {}) if note_lead else {}
         if edit is not None:
             draft = edit
             source = "edit"
@@ -173,6 +189,7 @@ def build_queue(model: dict, business: str) -> dict:
             source = "none"
         study = hook_lead.get("study") or {}
         pipeline = (hook_lead.get("pipeline") or {}).get(business) or {}
+        drafts = _weevr_drafts(covered)
         also = [lead.get("name") or "" for lead, _person in active[1:]]
         quiet = [lead.get("name") or "" for lead, _person in covered if not _active_series(lead)]
         cards.append(
@@ -198,6 +215,17 @@ def build_queue(model: dict, business: str) -> dict:
                 "hook_series_id": hook_lead.get("series_id"),
                 "hook_series": hook_lead.get("name") or "",
                 "hook_text": _hook_text(hook_lead),
+                "note_study_line": compact_hook(
+                    {
+                        "finding": note_fields.get("finding"),
+                        "sample_label": note_fields.get("sample_label"),
+                        "hook_series": note_fields.get("series"),
+                        "edition": note_fields.get("edition"),
+                        "due_label": note_fields.get("due_label"),
+                    }
+                )
+                if note_lead
+                else "",
                 "finding": (study.get("key_finding") or "").strip(),
                 "sample_label": sample_text(study) if study else "",
                 "edition": format_date(study.get("p_date"), study.get("date_precision")),
@@ -223,11 +251,115 @@ def build_queue(model: dict, business: str) -> dict:
                 "urgency_days": (hook_lead.get("urgency") or {}).get("days"),
                 "urgency_label": (hook_lead.get("urgency") or {}).get("label") or "",
                 "company_name": hook_lead.get("company") or "",
+                "contact_group": normalize_group(hook_person.get("contact_group")),
+                "weevr_drafts": drafts,
+                "do_not_send": any(is_do_not_send(item.get("draft_notes")) for item in drafts),
             }
         )
     cards.sort(key=lambda card: _sort_key(card, today))
     needs.sort(key=_urgency_key)
     return {"cards": cards, "needs_contact": needs, "today": today}
+
+
+def _study_sort_key(study: dict) -> tuple:
+    raw = study.get("p_date") or ""
+    if hasattr(raw, "isoformat"):
+        raw = raw.isoformat()
+    return (str(raw), study.get("study_id") or 0)
+
+
+def latest_study(lead: dict) -> dict:
+    """The edition with the latest publication date. Ties use the higher id."""
+    rows = [row for row in (lead.get("studies") or []) if isinstance(row, dict)]
+    if rows:
+        return sorted(rows, key=_study_sort_key)[-1]
+    study = lead.get("study") or {}
+    return study if isinstance(study, dict) else {}
+
+
+def _draft_record(lead: dict, opportunity: dict) -> dict:
+    """Study, sample, finding, and edition from this opportunity's series only."""
+    study = latest_study(lead)
+    return {
+        "series_id": lead.get("series_id"),
+        "series": lead.get("name") or "",
+        "opp_id": opportunity.get("opp_id"),
+        "dm_a": opportunity.get("dm_a") or "",
+        "dm_b": opportunity.get("dm_b") or "",
+        "linkedin_note": opportunity.get("linkedin_note") or "",
+        "draft_notes": opportunity.get("draft_notes") or "",
+        "finding": (study.get("key_finding") or "").strip(),
+        "sample_label": sample_text(study) if study else "",
+        "edition": format_date(study.get("p_date"), study.get("date_precision")),
+        "due_label": format_date(lead.get("next_p"), lead.get("next_p_precision")),
+    }
+
+
+def dm_display_text(value) -> str:
+    """The full draft, paragraph breaks included.
+
+    Nothing under 1,500 characters is cut. Longer drafts stay whole too.
+    """
+    if value is None:
+        return ""
+    return str(value)
+
+
+def draft_blocks(card: dict) -> list[dict]:
+    """One block per drafted opportunity. The study line never comes from another opp."""
+    blocks = []
+    for draft in card.get("weevr_drafts") or []:
+        blocks.append(
+            {
+                "opp_id": draft.get("opp_id"),
+                "series_id": draft.get("series_id"),
+                "series": draft.get("series") or "",
+                "study_line": compact_hook(
+                    {
+                        "finding": draft.get("finding"),
+                        "sample_label": draft.get("sample_label"),
+                        "hook_series": draft.get("series"),
+                        "edition": draft.get("edition"),
+                        "due_label": draft.get("due_label"),
+                    }
+                ),
+                "dm_a": dm_display_text(draft.get("dm_a")),
+                "dm_b": dm_display_text(draft.get("dm_b")),
+                "linkedin_note": dm_display_text(draft.get("linkedin_note")),
+                "draft_notes": dm_display_text(draft.get("draft_notes")),
+                "variant_assigned": draft.get("variant_assigned"),
+                "variant_sent": draft.get("variant_sent"),
+                "draft_text_sent": draft.get("draft_text_sent"),
+                "reply_outcome": draft.get("reply_outcome"),
+                "reply_at": draft.get("reply_at"),
+                "link_sent_at": draft.get("link_sent_at"),
+            }
+        )
+    return blocks
+
+
+def is_do_not_send(notes: str | None) -> bool:
+    """True when a machine note says not to send. Match is case-insensitive."""
+    text = (notes or "").casefold()
+    return "do not send" in text or "do-not-send" in text
+
+
+def _weevr_drafts(entries: list[tuple[dict, dict]]) -> list[dict]:
+    """Weevr opportunities that already have a statement opener or a question opener."""
+    drafts = []
+    seen = set()
+    for lead, _person in entries:
+        if lead.get("archived"):
+            continue
+        opportunity = (lead.get("opportunities") or {}).get("Weevr") or {}
+        if not ((opportunity.get("dm_a") or "").strip() or (opportunity.get("dm_b") or "").strip()):
+            continue
+        series_id = lead.get("series_id")
+        if series_id in seen:
+            continue
+        seen.add(series_id)
+        drafts.append(_draft_record(lead, opportunity))
+    return drafts
 
 
 def is_snoozed(card: dict, today: date) -> bool:
@@ -370,7 +502,10 @@ def compact_hook(card: dict) -> str:
 
 def row_label(card: dict, today: date | None = None) -> str:
     when = today or date.today()
-    return " · ".join(
+    parts = []
+    if card.get("do_not_send"):
+        parts.append("Do not send")
+    parts.extend(
         [
             card.get("name") or "Unnamed",
             card.get("firm") or "",
@@ -378,6 +513,7 @@ def row_label(card: dict, today: date | None = None) -> str:
             next_step_line(card, when),
         ]
     )
+    return " · ".join(parts)
 
 
 def default_open_key(cards: list[dict]) -> str | None:
