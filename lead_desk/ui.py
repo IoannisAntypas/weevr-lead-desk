@@ -12,12 +12,12 @@ from lead_desk.db import get_engine
 from lead_desk.model import build_model, live_leads
 from lead_desk.queries import load_desk
 from lead_desk.urls import lookup_setting
-from lead_desk.outreach_view import render_outreach
+from lead_desk.outreach_view import render_ab_results, render_outreach
 from lead_desk.quality_view import render_quality
 from lead_desk.views import render_archive, render_audit, render_exports, render_leads, render_people, render_pipeline, render_today
 
 MAIN_VIEWS = ["Outreach", "Pipeline", "Research"]
-MORE_VIEWS = ["Today", "People", "Archive", "Exports", "Audit", "Quality"]
+MORE_VIEWS = ["Today", "People", "Archive", "Exports", "Audit", "Quality", "Results"]
 VIEW_ALIASES = {"Leads": "Research"}
 
 
@@ -212,6 +212,9 @@ def main() -> None:
             if st.button("Data quality", key="more-quality", width="stretch"):
                 st.session_state.pending_nav = "Quality"
                 st.rerun()
+            if st.button("A/B results", key="more-results", width="stretch"):
+                st.session_state.pending_nav = "Results"
+                st.rerun()
     if picked in MAIN_VIEWS and picked != view:
         st.session_state.view = picked
         st.rerun()
@@ -223,6 +226,7 @@ def main() -> None:
         "Exports": "Exports & runs",
         "Audit": "Audit",
         "Quality": "Data quality",
+        "Results": "A/B results",
     }
     if view in more_labels:
         st.caption(more_labels[view])
@@ -247,5 +251,7 @@ def main() -> None:
         render_audit()
     elif view == "Quality":
         render_quality(model)
+    elif view == "Results":
+        render_ab_results(model)
     else:
         render_exports(model)

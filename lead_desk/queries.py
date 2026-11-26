@@ -29,6 +29,16 @@ def load_desk(conn) -> dict:
         "contact_log": fetch_all(conn, "SELECT * FROM contact_log ORDER BY contact_date, contact_id"),
         "drops": fetch_all(conn, "SELECT * FROM drops ORDER BY dropped_at, drop_id"),
         "outreach": fetch_all(conn, "SELECT * FROM outreach ORDER BY company_id, name_key"),
+        "variants": fetch_all(
+            conn,
+            """
+            SELECT company_id, name_key, series_id, opp_id, variant_assigned, variant_choice,
+                   variant_sent, draft_text_sent, reply_outcome, reply_at, link_sent_at,
+                   updated_by, updated_at
+            FROM outreach_variant
+            ORDER BY company_id, name_key, series_id
+            """,
+        ),
         "runs": fetch_all(
             conn,
             """

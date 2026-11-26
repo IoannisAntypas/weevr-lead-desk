@@ -41,8 +41,15 @@ def test_migrate_via_neon_http(db_url):
         transport="neon-http",
         http_post=post,
     )
-    assert applied == ["001_init.sql", "002_radar_extras.sql", "003_outreach.sql", "004_opportunity_notes.sql"]
+    assert applied == [
+        "001_init.sql",
+        "002_radar_extras.sql",
+        "003_outreach.sql",
+        "004_opportunity_notes.sql",
+        "005_dm_variants.sql",
+        "006_variant_choice.sql",
+    ]
     assert calls and all("queries" in payload for payload in calls)
     with psycopg.connect(db_url) as conn:
         names = {row[0] for row in conn.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")}
-    assert {"companies", "series", "studies", "people", "sources", "log", "meta", "pipeline", "drops", "outreach"} <= names
+    assert {"companies", "series", "studies", "people", "sources", "log", "meta", "pipeline", "drops", "outreach", "outreach_variant"} <= names

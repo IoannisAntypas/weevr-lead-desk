@@ -108,8 +108,11 @@ def test_upsert_preserves_human_fields(db_url, tmp_path: Path):
 
 
 def test_upsert_sql_leaves_opportunity_notes_alone():
+    import re
+
     sql = "\n".join(statement for statement, _params in build_statements({}, "radar.db")).lower()
-    assert "notes" not in sql
+    assert "draft_notes" in sql
+    assert re.search(r"(?<![a-z_])notes\b", sql) is None
 
 
 def test_upsert_preserves_opportunity_notes(db_url, tmp_path: Path):

@@ -282,6 +282,15 @@ def _map_opportunity(row: sqlite3.Row, columns: list[str]) -> dict:
     else:
         mapped["radar_status"] = None
         mapped["radar_status_known"] = False
+    for draft_column in ("dm_a", "dm_b", "draft_notes"):
+        if draft_column in present:
+            mapped[draft_column] = clean_text(row[draft_column])
+            mapped[f"{draft_column}_known"] = True
+        else:
+            mapped[draft_column] = None
+            mapped[f"{draft_column}_known"] = False
+    # variant_sent and reply_outcome live on outreach_variant. Lead Desk is
+    # the source of truth, so a copy of those columns on radar.db is ignored.
     return mapped
 
 

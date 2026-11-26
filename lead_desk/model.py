@@ -166,6 +166,7 @@ def build_model(desk: dict, today: date | None = None) -> dict:
         "runs": desk["runs"],
         "drops": desk["drops"],
         "outreach": list(desk.get("outreach") or []),
+        "variants": list(desk.get("variants") or []),
         "companies": list(companies.values()),
     }
 

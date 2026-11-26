@@ -118,8 +118,11 @@ TABLES = [
             ("email_subject", "text"),
             ("email_body", "text"),
             ("linkedin_note", "text"),
+            ("dm_a", "text"),
+            ("dm_b", "text"),
+            ("draft_notes", "text"),
         ],
-        "known": ["radar_status"],
+        "known": ["radar_status", "dm_a", "dm_b", "draft_notes"],
     },
     {
         "key": "sources",
@@ -172,7 +175,7 @@ def ident(name: str) -> str:
     return name
 
 RUN = "(SELECT run_id FROM _run)"
-HUMAN_TABLES = ("pipeline", "contact_log", "drops", "audit_log", "outreach")
+HUMAN_TABLES = ("pipeline", "contact_log", "drops", "audit_log", "outreach", "outreach_variant")
 
 
 def _value(row: dict, name: str):

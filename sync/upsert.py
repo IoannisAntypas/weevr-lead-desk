@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lead_desk.urls import redact, sync_database_url
+from sync.drafts import fallback_statements, load_drafts_csv, newest_drafts_csv
 from sync.plan import build_statements
 from sync.sqlite_io import load_radar_sqlite
 from sync.transport import make_transport
@@ -25,6 +26,7 @@ def upsert_radar(
     on_wait=None,
     attempts: int = 5,
     source: str | None = None,
+    drafts_path: str | Path | None = None,
 ) -> dict:
     """Insert new radar rows and update radar-owned columns.
 
@@ -53,12 +55,18 @@ def upsert_radar(
     detail = row.get("detail")
     if isinstance(detail, str):
         detail = json.loads(detail)
+    week, csv_path = newest_drafts_csv(drafts_path)
+    draft_rows = load_drafts_csv(csv_path)
+    draft_sql = fallback_statements(draft_rows, week)
+    if draft_sql:
+        client.run_transaction(draft_sql)
     return {
         "run_id": row["run_id"],
         "new": row["new_count"],
         "updated": row["updated_count"],
         "unchanged": row["unchanged_count"],
         "tables": detail,
+        "drafts": len(draft_sql),
     }
 
 
@@ -71,13 +79,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("sqlite_path", help="Path to a Study Radar SQLite file")
     parser.add_argument("--database-url", default=None, help="Overrides DATABASE_URL / DATABASE_URL_UNPOOLED")
     parser.add_argument("--transport", choices=["psycopg", "neon-http"], default="psycopg")
+    parser.add_argument(
+        "--drafts",
+        default=None,
+        help="Weekly folder or drafts.csv. Fills dm_a and dm_b only where radar.db left both empty.",
+    )
     args = parser.parse_args(argv)
     url = args.database_url or sync_database_url(args.transport)
     if not url:
         sys.stderr.write("Set DATABASE_URL, or pass --database-url. neon-http prefers DATABASE_URL_UNPOOLED.\n")
         return 1
     try:
-        summary = upsert_radar(args.sqlite_path, url, transport=args.transport, on_wait=_cli_wait)
+        summary = upsert_radar(
+            args.sqlite_path,
+            url,
+            transport=args.transport,
+            on_wait=_cli_wait,
+            drafts_path=args.drafts,
+        )
     except Exception as exc:
         sys.stderr.write(redact(url, f"{exc}\n"))
         return 1
