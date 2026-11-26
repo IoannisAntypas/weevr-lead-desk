@@ -12,8 +12,8 @@ from sqlalchemy import text
 
 GROUP_SEQUENCE = ("A", "B", "C", "D", "Context", "")
 VARIANT_LABELS = {
-    "A": "Statement opener",
-    "B": "Question opener",
+    "A": "A: statement opener",
+    "B": "B: question opener",
     "edited": "Edited",
     "All": "All",
 }
@@ -21,10 +21,23 @@ REPLY_OUTCOMES = ("none", "reply", "yes", "not now", "negative")
 REPLIED = {"reply", "yes", "not now", "negative"}
 
 
-def detect_variant_sent(text: str | None, dm_a: str | None, dm_b: str | None, assigned: str | None) -> str:
+def version_order(assigned: str | None) -> tuple[str, str]:
+    """Assigned version first, then the other one."""
+    if assigned == "B":
+        return ("B", "A")
+    return ("A", "B")
+
+
+def detect_variant_sent(
+    text: str | None,
+    dm_a: str | None,
+    dm_b: str | None,
+    assigned: str | None,
+    selected: str | None = None,
+) -> str:
     """A or B when the sent text matches that draft, otherwise edited.
 
-    If both drafts are the same text, keep the assigned letter.
+    If both drafts are the same text, keep the version the user selected.
     """
     sent = (text or "").strip()
     a_text = (dm_a or "").strip()
@@ -32,6 +45,8 @@ def detect_variant_sent(text: str | None, dm_a: str | None, dm_b: str | None, as
     match_a = bool(a_text) and sent == a_text
     match_b = bool(b_text) and sent == b_text
     if match_a and match_b:
+        if selected in {"A", "B"}:
+            return selected
         if assigned in {"A", "B"}:
             return assigned
         return "A"
@@ -197,6 +212,69 @@ def save_assignments(conn, user: dict, planned: list[dict]) -> int:
     return saved
 
 
+def choose_variant(
+    conn,
+    user: dict,
+    *,
+    company_id: int,
+    name_key: str,
+    series_id: int,
+    opp_id: int | None,
+    choice: str,
+    assigned: str | None,
+) -> str:
+    """Record the version to send. variant_assigned stays as it was."""
+    from lead_desk.actions import audit
+
+    if choice not in {"A", "B"}:
+        raise ValueError("Choose A or B")
+    current = _variant_row(conn, company_id, name_key, series_id)
+    previous = None
+    if current:
+        previous = current.get("variant_choice") or current.get("variant_assigned")
+    if previous not in {"A", "B"}:
+        previous = assigned if assigned in {"A", "B"} else None
+    if previous == choice and current and current.get("variant_choice") == choice:
+        return choice
+    conn.execute(
+        text(
+            """
+            INSERT INTO outreach_variant (
+                company_id, name_key, series_id, opp_id, variant_assigned, variant_choice, updated_by
+            )
+            VALUES (
+                :company_id, :name_key, :series_id, :opp_id, :variant_assigned, :variant_choice, :updated_by
+            )
+            ON CONFLICT (company_id, name_key, series_id) DO UPDATE SET
+                opp_id = COALESCE(EXCLUDED.opp_id, outreach_variant.opp_id),
+                variant_choice = EXCLUDED.variant_choice,
+                updated_by = EXCLUDED.updated_by,
+                updated_at = now()
+            """
+        ),
+        {
+            "company_id": company_id,
+            "name_key": name_key,
+            "series_id": series_id,
+            "opp_id": opp_id,
+            "variant_assigned": assigned if assigned in {"A", "B"} else None,
+            "variant_choice": choice,
+            "updated_by": user.get("name"),
+        },
+    )
+    audit(
+        conn,
+        user,
+        entity_type="outreach_variant",
+        entity_id=f"{company_id}:{name_key}:{series_id}",
+        field="variant_choice",
+        old=previous,
+        new=choice,
+        series_id=series_id,
+    )
+    return choice
+
+
 def mark_variant_sent(
     conn,
     user: dict,
@@ -215,11 +293,12 @@ def mark_variant_sent(
     chosen_contact_id: int | None,
     company_name: str | None,
     today: date | None = None,
+    selected: str | None = None,
 ) -> dict:
     """Record the text that went out. Sent time stays on outreach.li_sent_at."""
     from lead_desk.actions import apply_outreach_touch, audit, get_outreach
 
-    kind = detect_variant_sent(text_sent, dm_a, dm_b, assigned)
+    kind = detect_variant_sent(text_sent, dm_a, dm_b, assigned, selected)
     current = _variant_row(conn, company_id, name_key, series_id)
     conn.execute(
         text(
@@ -409,7 +488,8 @@ def _variant_row(conn, company_id: int, name_key: str, series_id: int) -> dict |
     row = conn.execute(
         text(
             """
-            SELECT variant_assigned, variant_sent, draft_text_sent, reply_outcome, reply_at, link_sent_at
+            SELECT variant_assigned, variant_choice, variant_sent, draft_text_sent,
+                   reply_outcome, reply_at, link_sent_at
             FROM outreach_variant
             WHERE company_id = :company_id AND name_key = :name_key AND series_id = :series_id
             """

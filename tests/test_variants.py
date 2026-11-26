@@ -8,19 +8,25 @@ from pathlib import Path
 import psycopg
 from psycopg.rows import dict_row
 
+from lead_desk.queries import recent_audit
+from lead_desk.urls import to_sqlalchemy
 from lead_desk.variants import (
+    choose_variant,
     detect_variant_sent,
     draft_was_sent,
+    mark_variant_sent,
     planned_assignments,
     summarize_results,
+    version_order,
 )
+from sqlalchemy import create_engine, text
 from sync.drafts import fallback_statements, load_drafts_csv, newest_drafts_csv
 from sync.plan import build_statements
 from sync.readback import collect_readback
 from sync.sqlite_io import load_radar_sqlite, write_radar_sqlite
 from sync.transport import PsycopgTransport
 from sync.upsert import upsert_radar
-from tests.fixtures import base_radar, write_base
+from tests.fixtures import USER, base_radar, write_base
 
 
 def _card(name, group, series_id, opp_id=None, company_id=1):
@@ -59,6 +65,10 @@ def test_variant_sent_detects_edits():
     assert detect_variant_sent("Question opener", "Statement opener", "Question opener", "A") == "B"
     assert detect_variant_sent("My own words", "Statement opener", "Question opener", "A") == "edited"
     assert detect_variant_sent("Same", "Same", "Same", "B") == "B"
+    assert detect_variant_sent("Same", "Same", "Same", "A", "B") == "B"
+    assert version_order("A") == ("A", "B")
+    assert version_order("B") == ("B", "A")
+    assert version_order(None) == ("A", "B")
 
 
 def test_results_count_replies_yes_and_negative():
@@ -245,3 +255,66 @@ def test_csv_fallback_when_radar_has_no_dm_columns(db_url, tmp_path: Path):
     assert variant["variant_assigned"] == "B"
     assert variant["reply_outcome"] == "negative"
     assert variant["draft_text_sent"] == "Exact text sent"
+
+
+def test_switch_keeps_the_assignment_and_mark_sent_uses_the_choice(db_url, tmp_path: Path):
+    upsert_radar(write_base(tmp_path / "choice.db"), db_url, sleeper=lambda _s: None)
+    engine = create_engine(to_sqlalchemy(db_url))
+    with engine.begin() as conn:
+        choose_variant(
+            conn,
+            USER,
+            company_id=1,
+            name_key="maya ellison",
+            series_id=1,
+            opp_id=1,
+            choice="B",
+            assigned="A",
+        )
+        row = conn.execute(
+            text(
+                "SELECT variant_assigned, variant_choice FROM outreach_variant"
+            )
+        ).mappings().first()
+    assert row["variant_assigned"] == "A"
+    assert row["variant_choice"] == "B"
+    with engine.connect() as conn:
+        logged = [item for item in recent_audit(conn) if item["field"] == "variant_choice"]
+    assert logged[0]["old_value"] == "A"
+    assert logged[0]["new_value"] == "B"
+    assert logged[0]["actor_email"] == USER["email"]
+    assert logged[0]["changed_at"]
+    with engine.begin() as conn:
+        mark_variant_sent(
+            conn,
+            USER,
+            company_id=1,
+            name_key="maya ellison",
+            person_name="Maya Ellison",
+            series_id=1,
+            opp_id=1,
+            text_sent="Question opener\n\nSecond line",
+            dm_a="Statement opener\n\nSecond line",
+            dm_b="Question opener\n\nSecond line",
+            assigned="A",
+            business="Weevr",
+            hook_series_id=1,
+            chosen_contact_id=1,
+            company_name="Northline Partners",
+            selected="B",
+        )
+        saved = conn.execute(
+            text(
+                """
+                SELECT v.variant_assigned, v.variant_choice, v.variant_sent, v.draft_text_sent,
+                       o.li_sent_at
+                FROM outreach_variant v
+                JOIN outreach o ON o.company_id = v.company_id AND o.name_key = v.name_key
+                """
+            )
+        ).mappings().first()
+    assert saved["variant_assigned"] == "A"
+    assert saved["variant_choice"] == "B"
+    assert saved["variant_sent"] == "B"
+    assert saved["draft_text_sent"] == "Question opener\n\nSecond line"
+    assert saved["li_sent_at"] is not None

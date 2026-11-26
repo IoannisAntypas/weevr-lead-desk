@@ -65,7 +65,7 @@ STATEMENTS = [
     (
         """
         SELECT v.company_id, v.name_key, v.series_id, v.opp_id, o.business,
-               v.variant_assigned, v.variant_sent, v.reply_outcome,
+               v.variant_assigned, v.variant_choice, v.variant_sent, v.reply_outcome,
                v.reply_at::text AS reply_at,
                v.link_sent_at::text AS link_sent_at,
                ou.li_sent_at::text AS sent_at
@@ -140,6 +140,7 @@ COLUMNS = {
         "series_id",
         "opp_id",
         "variant_assigned",
+        "variant_choice",
         "variant_sent",
         "reply_outcome",
         "reply_at",

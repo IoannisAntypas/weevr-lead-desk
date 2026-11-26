@@ -13,6 +13,7 @@ from lead_desk.logic import CONTACT_STAGES, format_date, linkedin_href, london_t
 from lead_desk.variants import (
     VARIANT_LABELS,
     assigned_text,
+    choose_variant,
     existing_assignments,
     mark_link_sent,
     mark_variant_sent,
@@ -22,6 +23,7 @@ from lead_desk.variants import (
     set_reply_outcome,
     summarize_results,
     variant_for,
+    version_order,
 )
 from lead_desk.queue import (
     build_queue,
@@ -208,6 +210,7 @@ def _attach_variants(cards: list[dict], model: dict) -> None:
                     "series_id": item["series_id"],
                     "opp_id": item.get("opp_id"),
                     "variant_assigned": item["variant_assigned"],
+                    "variant_choice": None,
                     "variant_sent": None,
                     "draft_text_sent": None,
                     "reply_outcome": "none",
@@ -222,6 +225,7 @@ def _attach_variants(cards: list[dict], model: dict) -> None:
             if not row:
                 continue
             draft["variant_assigned"] = row.get("variant_assigned")
+            draft["variant_choice"] = row.get("variant_choice")
             draft["variant_sent"] = row.get("variant_sent")
             draft["draft_text_sent"] = row.get("draft_text_sent")
             draft["reply_outcome"] = row.get("reply_outcome") or "none"
@@ -240,7 +244,7 @@ def _draft_height(text: str) -> int:
     return min(640, max(120, visual_rows * 24 + 12))
 
 
-def _show_variant(letter: str, body: str, assigned: str, copy_key: str) -> None:
+def _show_variant(letter: str, body: str, assigned: str) -> None:
     shown = dm_display_text(body)
     name = VARIANT_LABELS.get(letter, letter)
     chip = f"{name} · Assigned" if letter == assigned else name
@@ -248,7 +252,6 @@ def _show_variant(letter: str, body: str, assigned: str, copy_key: str) -> None:
     if letter != assigned:
         st.caption("Not assigned")
     st.code(shown or "No draft yet.", language=None, wrap_lines=True, height="content")
-    _copy_draft(shown, f"{copy_key}-{letter}", f"Copy {name.lower()}")
 
 
 def _ab_panel(card: dict, today: date, business: str) -> None:
@@ -276,18 +279,64 @@ def _ab_panel(card: dict, today: date, business: str) -> None:
             st.info(notes)
         assigned = draft.get("variant_assigned") or "A"
         series_key = draft.get("series_id")
+        choice_key = f"choice-{card['key']}-{series_key}"
+        sent_key = f"sent-text-{card['key']}-{series_key}"
+        stored = draft.get("variant_choice") if draft.get("variant_choice") in {"A", "B"} else assigned
+        if choice_key not in st.session_state:
+            st.session_state[choice_key] = stored
+
+        def _on_switch(
+            choice_key=choice_key,
+            sent_key=sent_key,
+            draft=draft,
+            assigned=assigned,
+        ):
+            picked = st.session_state.get(choice_key)
+            if picked not in {"A", "B"}:
+                return
+            with get_engine().begin() as conn:
+                choose_variant(
+                    conn,
+                    _user(),
+                    company_id=card["company_id"],
+                    name_key=card["name_key"],
+                    series_id=draft["series_id"],
+                    opp_id=draft.get("opp_id"),
+                    choice=picked,
+                    assigned=assigned,
+                )
+            st.session_state[sent_key] = assigned_text(draft.get("dm_a"), draft.get("dm_b"), picked)
+            _wrote()
+
+        selected = st.segmented_control(
+            "Version to send",
+            ["A", "B"],
+            format_func=lambda letter: VARIANT_LABELS.get(letter, letter),
+            key=choice_key,
+            on_change=_on_switch,
+            required=True,
+        )
+        if selected not in {"A", "B"}:
+            selected = stored if stored in {"A", "B"} else "A"
+        bodies = {"A": draft.get("dm_a") or "", "B": draft.get("dm_b") or ""}
+        first, second = version_order(assigned)
         left, right = st.columns(2)
         with left:
-            _show_variant("A", draft.get("dm_a") or "", assigned, f"{card['key']}-{series_key}")
+            _show_variant(first, bodies[first], assigned)
         with right:
-            _show_variant("B", draft.get("dm_b") or "", assigned, f"{card['key']}-{series_key}")
-        sent_key = f"sent-text-{card['key']}-{series_key}"
+            _show_variant(second, bodies[second], assigned)
         if sent_key not in st.session_state:
             st.session_state[sent_key] = draft.get("draft_text_sent") or assigned_text(
-                draft.get("dm_a"), draft.get("dm_b"), assigned
+                draft.get("dm_a"), draft.get("dm_b"), selected
             )
-        sent_text = st.text_area("Text I sent", key=sent_key, height=_draft_height(st.session_state.get(sent_key) or ""))
-        if st.button("Mark sent", key=f"mark-sent-{card['key']}-{series_key}", type="primary"):
+        sent_text = st.text_area(
+            "Text I sent",
+            key=sent_key,
+            height=_draft_height(st.session_state.get(sent_key) or ""),
+        )
+        _copy_draft(sent_text or "", f"send-{card['key']}-{series_key}", "Copy selected version")
+
+        def _commit_sent(sent_text=sent_text, selected=selected, draft=draft, assigned=assigned):
             with get_engine().begin() as conn:
                 mark_variant_sent(
                     conn,
@@ -301,6 +350,7 @@ def _ab_panel(card: dict, today: date, business: str) -> None:
                     dm_a=draft.get("dm_a"),
                     dm_b=draft.get("dm_b"),
                     assigned=assigned,
+                    selected=selected,
                     business=business,
                     hook_series_id=card.get("hook_series_id"),
                     chosen_contact_id=card.get("chosen_contact_id"),
@@ -308,7 +358,23 @@ def _ab_panel(card: dict, today: date, business: str) -> None:
                     today=today,
                 )
             _wrote()
+            st.session_state.pop(f"confirm-send-{card['key']}-{series_key}", None)
             st.rerun()
+
+        confirm_key = f"confirm-send-{card['key']}-{series_key}"
+        if is_do_not_send(notes):
+            if st.button("Mark sent", key=f"mark-sent-{card['key']}-{series_key}", type="primary"):
+                st.session_state[confirm_key] = True
+                st.rerun(scope="fragment")
+            if st.session_state.get(confirm_key):
+                st.error("This note says do not send. Mark it sent anyway?")
+                if st.button("Mark sent anyway", key=f"confirm-sent-{card['key']}-{series_key}"):
+                    _commit_sent()
+                if st.button("Cancel", key=f"cancel-sent-{card['key']}-{series_key}"):
+                    st.session_state[confirm_key] = False
+                    st.rerun(scope="fragment")
+        elif st.button("Mark sent", key=f"mark-sent-{card['key']}-{series_key}", type="primary"):
+            _commit_sent()
         outcomes = [
             ("none", "None"),
             ("reply", "Reply"),

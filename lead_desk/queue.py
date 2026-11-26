@@ -328,6 +328,7 @@ def draft_blocks(card: dict) -> list[dict]:
                 "linkedin_note": dm_display_text(draft.get("linkedin_note")),
                 "draft_notes": dm_display_text(draft.get("draft_notes")),
                 "variant_assigned": draft.get("variant_assigned"),
+                "variant_choice": draft.get("variant_choice"),
                 "variant_sent": draft.get("variant_sent"),
                 "draft_text_sent": draft.get("draft_text_sent"),
                 "reply_outcome": draft.get("reply_outcome"),
