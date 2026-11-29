@@ -149,10 +149,13 @@ def _init_filters() -> None:
 
 
 def _style() -> None:
+    # Streamlit's toolbar is 3.75rem tall and paints over the page. The
+    # signed-in row keeps a 0.6rem gap, below that bar. The login page does not.
+    top = "calc(3.75rem + 0.6rem)" if st.session_state.get("user") else "0.6rem"
     st.markdown(
-        """
+        f"""
         <style>
-        .block-container {padding-top: 0.6rem; padding-bottom: 2rem;}
+        .block-container {{padding-top: {top}; padding-bottom: 2rem;}}
         </style>
         """,
         unsafe_allow_html=True,
