@@ -12,6 +12,22 @@ from sync.transport import make_transport
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "migrations"
 LOCK_KEY = 824611
+UNAPPLIED_MARK = "-- UNAPPLIED"
+
+
+def migration_paths(folder: Path) -> list[Path]:
+    """SQL files the runner may apply.
+
+    A file whose first lines contain ``-- UNAPPLIED`` is reviewed in git and
+    is not applied, and is not recorded in schema_migrations.
+    """
+    ready = []
+    for path in sorted(folder.glob("*.sql")):
+        head = path.read_text(encoding="utf-8").splitlines()[:12]
+        if any(line.strip() == UNAPPLIED_MARK for line in head):
+            continue
+        ready.append(path)
+    return ready
 
 
 def split_sql(sql: str) -> list[str]:
@@ -66,7 +82,7 @@ def apply_migrations(
         read_only=True,
     )
     have = {row["filename"] for row in found[0].rows}
-    pending = [path for path in sorted(folder.glob("*.sql")) if path.name not in have]
+    pending = [path for path in migration_paths(folder) if path.name not in have]
     if not pending:
         return []
     statements: list[tuple[str, list]] = [("SELECT pg_advisory_xact_lock($1::bigint)", [LOCK_KEY])]
