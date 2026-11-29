@@ -1,13 +1,12 @@
 """G2 rules for task cards. In memory only. No database connection.
 
 Dates are calendar dates. "Today" is Europe/London when the caller does not
-pass a date. Due dates for a cold start on day D come from the step table:
-S0 is D, S2 is D+4, S3 is D+8, S4 is D+12, S5 is D+21. S1 has no date until
-Accepted, then it is due the next day.
+pass a date. A cold start on day D schedules S0 on D, S3 on D+8, S4 on D+12,
+and S5 on D+21. S1 has no date until S0 is sent or skipped, then it is due
+the next calendar day. S2 is due two calendar days after S1 is sent.
 
 "The later card moves back a day" is read as postponed by one day, and
-repeated until two open cards no longer share a due date. Sent does not
-recalculate the step-table dates. S1's date comes from Accepted.
+repeated until two open cards no longer share a due date.
 
 person_id stays optional. Nothing here looks up a person by name.
 """
@@ -40,7 +39,6 @@ TASK_STATUSES = ("waiting", "due", "done", "skipped", "cancelled")
 TONES = ("positive", "neutral", "negative", "referral")
 OUTCOMES = ("meeting booked", "not now", "close")
 OPEN = ("waiting", "due")
-NOT_ACCEPTED_REASON = "Not accepted by day 5"
 ALREADY_CONNECTED_REASON = "Already connected"
 
 
@@ -206,8 +204,6 @@ class Desk:
         for prospect in list(self.prospects):
             if self._wake_if_due(prospect, on, by):
                 changed = True
-            if self._skip_unaccepted(prospect, on, by):
-                changed = True
             if self._enforce_one_due(prospect, on):
                 changed = True
         return changed
@@ -218,13 +214,6 @@ class Desk:
             raise StartRefused(s0.reason_skipped or "S0 is skipped")
         s0.accepted = True
         s1 = self._require(prospect, "S1")
-        if s1.status in ("skipped", "cancelled", "done"):
-            raise StartRefused(f"S1 is {s1.status}")
-        s1.due_on = on + timedelta(days=1)
-        s1.draft_due_on = s1.due_on - timedelta(days=1)
-        s1.status = "waiting"
-        self._resolve_days(prospect)
-        self._enforce_one_due(prospect, on)
         self._event(prospect, "accept", by, _at(on), task_id=s0.task_id, detail="S0 accepted")
         return s1
 
@@ -525,27 +514,10 @@ class Desk:
             s1.owner = "Gurpreet"
         elif prospect.connected_yiannis:
             s1.owner = "Yiannis"
+        s1.due_on = on + timedelta(days=1)
+        s1.draft_due_on = s1.due_on - timedelta(days=1)
         s1.status = "waiting"
         self._event(prospect, "skip", by, _at(on), task_id=s0.task_id, detail=ALREADY_CONNECTED_REASON)
-
-    def _skip_unaccepted(self, prospect: Prospect, on: date, by: str) -> bool:
-        if prospect.started_on is None:
-            return False
-        if on < prospect.started_on + timedelta(days=5):
-            return False
-        s0 = self.task(prospect, "S0")
-        if s0 is None or s0.accepted or s0.status == "skipped":
-            return False
-        changed = False
-        for step in ("S1", "S3"):
-            task = self.task(prospect, step)
-            if task is None or task.status not in OPEN:
-                continue
-            task.status = "skipped"
-            task.reason_skipped = NOT_ACCEPTED_REASON
-            self._event(prospect, "skip", by, _at(on), task_id=task.task_id, detail=NOT_ACCEPTED_REASON)
-            changed = True
-        return changed
 
     def _wake_if_due(self, prospect: Prospect, on: date, by: str) -> bool:
         wake_on = as_date(prospect.sleep_until)
@@ -634,31 +606,12 @@ class Desk:
         self._last_stamp = moment
         return moment
 
-    def _s0_card(self, prospect: Prospect) -> Task | None:
-        for task in self.current_sequence(prospect):
-            if task.step == "S0":
-                return task
-        return None
-
-    def _s1_accepted(self, prospect: Prospect) -> bool:
-        s0 = self._s0_card(prospect)
-        return bool(s0 and s0.accepted)
-
-    def _s0_settled(self, prospect: Prospect) -> bool:
-        s0 = self._s0_card(prospect)
-        return bool(s0 and s0.status in ("done", "skipped"))
-
     def _enforce_one_due(self, prospect: Prospect, on: date) -> bool:
         """Only the earliest open S0–S5 step may be due. Later steps stay waiting."""
         changed = False
         open_steps = [task for task in self.current_sequence(prospect) if task.status in OPEN]
         earliest = open_steps[0] if open_steps else None
-        can = False
-        if earliest is not None and earliest.due_on is not None and earliest.due_on <= on:
-            if earliest.step == "S1":
-                can = self._s1_accepted(prospect) and self._s0_settled(prospect)
-            else:
-                can = True
+        can = earliest is not None and earliest.due_on is not None and earliest.due_on <= on
         for task in open_steps:
             want = "due" if can and task is earliest else "waiting"
             if task.status != want:
@@ -682,11 +635,12 @@ class Desk:
                 nxt = task
         if earlier_open or nxt is None:
             return
-        if nxt.step == "S1" and not self._s1_accepted(prospect):
-            return
-        earliest = on + timedelta(days=1)
-        if nxt.due_on is None or nxt.due_on < earliest:
-            nxt.due_on = earliest
+        if closed.step == "S1" and closed.status == "done" and nxt.step == "S2":
+            nxt.due_on = on + timedelta(days=2)
+        else:
+            earliest = on + timedelta(days=1)
+            if nxt.due_on is None or nxt.due_on < earliest:
+                nxt.due_on = earliest
         nxt.draft_due_on = None if nxt.due_on is None else nxt.due_on - timedelta(days=1)
         nxt.status = "waiting"
         self._resolve_days(prospect)

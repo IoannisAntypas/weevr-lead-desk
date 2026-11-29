@@ -12,13 +12,12 @@ Lead Desk is our shared to-do list. Gurpreet does LinkedIn, Yiannis does email. 
 | Day | Who | What |
 |---|---|---|
 | 0 | Gurpreet | Connection request, with a note only if we know them, did something together, or something just changed for them |
-| 1-2 after they accept | Gurpreet | First message |
-| 4 | Yiannis | Email from the technical founder |
+| Next day after the invite is sent or skipped | Gurpreet | First message |
+| Two days after that message, if no reply | Yiannis | Email from the technical founder |
 | 8 | Gurpreet | One blunt question about their study |
 | 12 | Yiannis | The free 48-hour teardown offer |
 | 21 | Yiannis | Two-line goodbye |
 
-Not accepted by day 5? Gurpreet's messages are skipped and Yiannis's emails carry on.
 Every message is written from the study we collected for that prospect. There is no separate sequence for people who have already seen us.
 
 ## Before a prospect starts (30 seconds)

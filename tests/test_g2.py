@@ -11,7 +11,6 @@ from lead_desk.g2_engine import (
     Desk,
     Prospect,
     StartRefused,
-    NOT_ACCEPTED_REASON,
 )
 from lead_desk.g2_import import SourceMissing, confirm_history, confirm_known, import_connections, import_history
 from lead_desk.migrate import migration_paths, MIGRATIONS
@@ -66,10 +65,11 @@ def test_cold_schedule_dates_owners_and_sent_run():
     assert (cards["S5"].owner, cards["S5"].channel, cards["S5"].due_on) == ("Yiannis", "email", D + timedelta(days=21))
     assert cards["S2"].draft_due_on == D + timedelta(days=3)
 
-    desk.accept(prospect, on=D, by="Gurpreet")
+    desk.mark_sent(prospect, "S0", on=D, by="Gurpreet", text="Fixture send", version="A")
     assert cards["S1"].due_on == D + timedelta(days=1)
+    assert cards["S1"].status == "waiting"
     assert cards["S1"].owner == "Gurpreet"
-    for step in ("S0", "S1", "S2", "S3", "S4", "S5"):
+    for step in ("S1", "S2", "S3", "S4", "S5"):
         task = cards[step]
         desk.mark_sent(prospect, step, on=task.due_on, by=task.owner, text="Fixture send", version="A")
         assert task.status == "done"
@@ -107,20 +107,17 @@ def test_reply_cancels_the_rest_and_creates_one_card():
     assert cards["S1"].status == "done"
 
 
-def test_not_accepted_by_day_5_skips_s1_and_s3_only():
+def test_day_5_does_not_skip_s1_or_s3():
     desk = Desk()
     prospect = _prospect(name="G2 Unaccepted Prospect")
     desk.start(prospect, on=D, by="Gurpreet")
     desk.advance(D + timedelta(days=5), by="Gurpreet")
     cards = _by_step(desk, prospect)
-    assert cards["S1"].status == "skipped"
-    assert cards["S3"].status == "skipped"
-    assert cards["S1"].reason_skipped == NOT_ACCEPTED_REASON
-    assert cards["S3"].reason_skipped == NOT_ACCEPTED_REASON
     assert cards["S0"].status == "due"
-    assert cards["S2"].status == "waiting"
-    assert cards["S4"].status == "waiting"
-    assert cards["S5"].status == "waiting"
+    assert cards["S1"].status == "waiting"
+    assert cards["S3"].status == "waiting"
+    assert cards["S1"].reason_skipped == ""
+    assert cards["S3"].reason_skipped == ""
     assert cards["S4"].due_on == D + timedelta(days=12)
 
 
@@ -128,10 +125,11 @@ def test_same_day_moves_the_later_card_forward_one_day():
     desk = Desk()
     prospect = _prospect(name="G2 Collision Prospect")
     desk.start(prospect, on=D, by="Gurpreet")
-    desk.accept(prospect, on=D + timedelta(days=3), by="Gurpreet")
+    desk.mark_sent(prospect, "S0", on=D, by="Gurpreet", text="note", version="A")
+    desk.mark_sent(prospect, "S1", on=D + timedelta(days=6), by="Gurpreet", text="dm", version="A")
     cards = _by_step(desk, prospect)
-    assert cards["S1"].due_on == D + timedelta(days=4)
-    assert cards["S2"].due_on == D + timedelta(days=5)
+    assert cards["S2"].due_on == D + timedelta(days=8)
+    assert cards["S3"].due_on == D + timedelta(days=9)
     assert cards["S4"].due_on == D + timedelta(days=12)
 
 
@@ -387,7 +385,7 @@ def test_connections_import_skips_s0_and_waits_to_confirm_known(tmp_path: Path):
     cards = _by_step(desk, prospect)
     assert cards["S0"].status == "skipped"
     assert cards["S1"].owner == "Gurpreet"
-    assert cards["S1"].due_on is None
+    assert cards["S1"].due_on == D + timedelta(days=1)
     assert cards["S1"].status == "waiting"
 
 

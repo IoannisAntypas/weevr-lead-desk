@@ -15,6 +15,7 @@ from lead_desk.urls import lookup_setting
 from lead_desk.g2_engine import Desk
 from lead_desk.g2_store import load_g2_desk, save_g2_desk
 from lead_desk.g3_view import (
+    founder_name_safe,
     preview_nudge,
     render_how_we_work,
     render_pilot_page,
@@ -287,6 +288,10 @@ def main() -> None:
             return
         with engine.begin() as conn:
             save_g2_desk(conn, g2_desk)
+
+    if g2_desk is not None and view in ("Today", "Pipeline", "Pilot"):
+        if g2_desk.advance(london_today(), by=founder_name_safe(user_name) or "Lead Desk"):
+            _save_g2()
 
     if view in ("Today", "Pipeline", "Pilot") and g2_error:
         st.error("Task cards could not be loaded. Nothing was written. " + g2_error)

@@ -72,6 +72,8 @@ def test_how_we_work_file_is_shown_as_stored():
     text = how_we_work_text()
     assert text == (ROOT / "how_we_work.md").read_text(encoding="utf-8")
     assert "candour email" not in text
+    assert "after they accept" not in text
+    assert "Not accepted by day 5" not in text
     assert "written from the study we collected" in text
     assert "W3" not in text
     assert text.strip().endswith("4. Agree next week's 10 prospects.")
@@ -194,8 +196,7 @@ def test_missed_s0_blocks_later_steps_until_it_is_sent():
     desk.mark_sent(prospect, "S0", on=arrived, by="Gurpreet", text="test note", version="A")
     s1 = desk.task(prospect, "S1")
     assert s1.status == "waiting"
-    assert s1.due_on is None
-    assert desk.task(prospect, "S2").due_on == arrived
+    assert s1.due_on == arrived + timedelta(days=1)
     assert desk.task(prospect, "S2").status == "waiting"
 
 
@@ -212,29 +213,63 @@ def test_sent_s0_keeps_a_future_s2_date_and_moves_a_passed_one():
     late = Prospect(name="G2 Passed Step", batch="g2-test", person_id=None)
     moved.start(late, on=D, by="Gurpreet")
     moved.advance(D + timedelta(days=5), by="Gurpreet")
-    assert moved.task(late, "S1").status == "skipped"
-    assert moved.task(late, "S3").status == "skipped"
-    assert moved.task(late, "S2").status == "waiting"
+    assert moved.task(late, "S1").status == "waiting"
+    assert moved.task(late, "S3").status == "waiting"
     assert pipeline_column(late, moved.tasks_for(late)) == "S0"
     moved.mark_sent(late, "S0", on=D + timedelta(days=5), by="Gurpreet", text="test note", version="A")
-    assert moved.task(late, "S2").due_on == D + timedelta(days=6)
-    assert moved.task(late, "S2").status == "waiting"
+    assert moved.task(late, "S1").due_on == D + timedelta(days=6)
+    assert moved.task(late, "S1").status == "waiting"
     dates = [task.due_on for task in moved.current_sequence(late) if task.due_on and task.status in ("due", "waiting")]
     assert len(dates) == len(set(dates))
 
 
-def test_s1_stays_waiting_until_accepted():
+def test_s1_is_due_the_day_after_s0_without_accepted():
     desk = Desk()
     prospect = Prospect(name="G2 Accept Fixture", batch="g2-test", person_id=None)
     desk.start(prospect, on=D, by="Gurpreet")
     desk.mark_sent(prospect, "S0", on=D, by="Gurpreet", text="test note", version="A")
     assert desk.task(prospect, "S1").status == "waiting"
-    assert desk.task(prospect, "S1").due_on is None
-    desk.accept(prospect, on=D, by="Gurpreet")
     assert desk.task(prospect, "S1").due_on == D + timedelta(days=1)
+    desk.advance(D, by="Gurpreet")
     assert desk.task(prospect, "S1").status == "waiting"
     desk.advance(D + timedelta(days=1), by="Gurpreet")
     assert desk.task(prospect, "S1").status == "due"
+
+
+def test_s2_is_due_two_days_after_the_message_and_a_reply_stops_it():
+    sunday = date(2026, 11, 29)
+    desk = Desk()
+    prospect = Prospect(name="G2 Two Day Fixture", batch="g2-test", person_id=None)
+    desk.start(prospect, on=sunday, by="Gurpreet")
+    desk.mark_sent(prospect, "S0", on=sunday, by="Gurpreet", text="invite", version="A")
+    desk.mark_sent(prospect, "S1", on=sunday, by="Gurpreet", text="message", version="A")
+    s2 = desk.task(prospect, "S2")
+    assert s2.due_on == date(2026, 12, 1)
+    desk.advance(date(2026, 11, 30), by="Yiannis")
+    assert s2.status == "waiting"
+    assert do_today(desk, "Yiannis", date(2026, 11, 30)) == []
+    desk.advance(date(2026, 12, 1), by="Yiannis")
+    assert s2.status == "due"
+    assert [task.step for _p, task in do_today(desk, "Yiannis", date(2026, 12, 1))] == ["S2"]
+
+    stopped = Desk()
+    quiet = Prospect(name="G2 Reply Stops S2", batch="g2-test", person_id=None)
+    stopped.start(quiet, on=sunday, by="Gurpreet")
+    stopped.mark_sent(quiet, "S0", on=sunday, by="Gurpreet", text="invite", version="A")
+    stopped.mark_sent(quiet, "S1", on=sunday, by="Gurpreet", text="message", version="A")
+    stopped.reply(quiet, "S1", on=date(2026, 11, 30), by="Yiannis", received_by="Yiannis", how="email", tone="neutral")
+    stopped.advance(date(2026, 12, 1), by="Yiannis")
+    assert stopped.task(quiet, "S2").status == "cancelled"
+    assert do_today(stopped, "Yiannis", date(2026, 12, 1)) == []
+
+
+def test_opening_the_day_twice_does_not_repeat_a_wake():
+    desk, prospect = _asleep(D)
+    assert desk.advance(D, by="Gurpreet") is True
+    assert len([event for event in desk.events if event.kind == "wake"]) == 1
+    assert desk.advance(D, by="Gurpreet") is False
+    assert len([event for event in desk.events if event.kind == "wake"]) == 1
+    assert prospect.status == "active"
 
 
 def test_future_not_now_stays_asleep_until_advance():
