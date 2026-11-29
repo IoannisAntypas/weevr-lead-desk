@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, text
 
 from lead_desk.g2_engine import Desk, Prospect, StartRefused
 from lead_desk.g2_store import load_g2_desk, save_g2_desk
-from lead_desk.g3_logic import coming_up, do_today, handoff_note, other_founder
+from lead_desk.g3_logic import coming_up, do_today, handoff_note, other_founder, pipeline_column, waiting_on
 from lead_desk.g3_nudge import nudge_line, sunday_summary
 from lead_desk.g3_view import how_we_work_text
 from lead_desk.migrate import split_sql
@@ -163,6 +163,163 @@ def test_closed_person_blocks_a_different_row():
     other = Prospect(name="G2 Different Person", batch="g2-test", person_id=43)
     desk.start(other, on=D, by="Gurpreet")
     assert other.status == "active"
+
+
+def _asleep(until: date):
+    desk = Desk()
+    prospect = Prospect(
+        name="G2 Sleep Fixture",
+        batch="g2-test",
+        person_id=None,
+        study="Test study only.",
+    )
+    desk.start(prospect, on=D, by="Gurpreet")
+    desk.reply(prospect, "S0", on=D, by="Yiannis", received_by="Yiannis", how="email", tone="neutral")
+    desk.choose_reply(prospect, "not now", on=D, by="Yiannis", sleep_until=until)
+    return desk, prospect
+
+
+def test_missed_s0_blocks_later_steps_until_it_is_sent():
+    desk = Desk()
+    prospect = Prospect(name="G2 Missed Fixture", batch="g2-test", person_id=None, company="Fixture Co")
+    desk.start(prospect, on=D, by="Gurpreet")
+    arrived = D + timedelta(days=4)
+    desk.advance(arrived, by="Gurpreet")
+    assert [task.step for _p, task in do_today(desk, "Gurpreet", arrived)] == ["S0"]
+    assert [task.step for _p, task in waiting_on(desk, "Yiannis", arrived)] == ["S0"]
+    assert pipeline_column(prospect, desk.tasks_for(prospect)) == "S0"
+    assert desk.task(prospect, "S2").status == "waiting"
+    assert desk.task(prospect, "S2").due_on == arrived
+    assert desk.is_overdue(desk.task(prospect, "S0"), arrived) is True
+    desk.mark_sent(prospect, "S0", on=arrived, by="Gurpreet", text="test note", version="A")
+    s1 = desk.task(prospect, "S1")
+    assert s1.status == "waiting"
+    assert s1.due_on is None
+    assert desk.task(prospect, "S2").due_on == arrived
+    assert desk.task(prospect, "S2").status == "waiting"
+
+
+def test_sent_s0_keeps_a_future_s2_date_and_moves_a_passed_one():
+    kept = Desk()
+    early = Prospect(name="G2 Future Step", batch="g2-test", person_id=None)
+    kept.start(early, on=D, by="Gurpreet")
+    kept.skip(early, "S1", reason="test skip", on=D, by="Gurpreet")
+    kept.mark_sent(early, "S0", on=D, by="Gurpreet", text="test note", version="A")
+    assert kept.task(early, "S2").due_on == D + timedelta(days=4)
+    assert kept.task(early, "S2").status == "waiting"
+
+    moved = Desk()
+    late = Prospect(name="G2 Passed Step", batch="g2-test", person_id=None)
+    moved.start(late, on=D, by="Gurpreet")
+    moved.advance(D + timedelta(days=5), by="Gurpreet")
+    assert moved.task(late, "S1").status == "skipped"
+    assert moved.task(late, "S3").status == "skipped"
+    assert moved.task(late, "S2").status == "waiting"
+    assert pipeline_column(late, moved.tasks_for(late)) == "S0"
+    moved.mark_sent(late, "S0", on=D + timedelta(days=5), by="Gurpreet", text="test note", version="A")
+    assert moved.task(late, "S2").due_on == D + timedelta(days=6)
+    assert moved.task(late, "S2").status == "waiting"
+    dates = [task.due_on for task in moved.current_sequence(late) if task.due_on and task.status in ("due", "waiting")]
+    assert len(dates) == len(set(dates))
+
+
+def test_s1_stays_waiting_until_accepted():
+    desk = Desk()
+    prospect = Prospect(name="G2 Accept Fixture", batch="g2-test", person_id=None)
+    desk.start(prospect, on=D, by="Gurpreet")
+    desk.mark_sent(prospect, "S0", on=D, by="Gurpreet", text="test note", version="A")
+    assert desk.task(prospect, "S1").status == "waiting"
+    assert desk.task(prospect, "S1").due_on is None
+    desk.accept(prospect, on=D, by="Gurpreet")
+    assert desk.task(prospect, "S1").due_on == D + timedelta(days=1)
+    assert desk.task(prospect, "S1").status == "waiting"
+    desk.advance(D + timedelta(days=1), by="Gurpreet")
+    assert desk.task(prospect, "S1").status == "due"
+
+
+def test_future_not_now_stays_asleep_until_advance():
+    desk, prospect = _asleep(D + timedelta(days=10))
+    before = [task.task_id for task in desk.tasks]
+    assert desk.advance(D + timedelta(days=9), by="Yiannis") is False
+    assert prospect.status == "not now"
+    assert prospect.sleep_until == D + timedelta(days=10)
+    assert [task.task_id for task in desk.tasks] == before
+    assert do_today(desk, "Gurpreet", D + timedelta(days=9)) == []
+
+
+def test_finished_reply_does_not_block_save_reply_after_wake(db_url):
+    engine = create_engine(db_url)
+    sql = (ROOT / "migrations" / "007_g2_new_tables.sql").read_text(encoding="utf-8")
+    with engine.begin() as conn:
+        for statement in split_sql(sql):
+            conn.execute(text(statement))
+        desk, prospect = _asleep(D + timedelta(days=10))
+        save_g2_desk(conn, desk)
+    with engine.connect() as conn:
+        loaded = load_g2_desk(conn)
+    person = next(item for item in loaded.prospects if item.name == "G2 Sleep Fixture")
+    old_reply = loaded.task(person, "Reply")
+    old_reply_id = old_reply.task_id
+    assert loaded.advance(D + timedelta(days=9), by="Gurpreet") is False
+    assert person.status == "not now"
+    assert loaded.advance(D + timedelta(days=10), by="Gurpreet") is True
+    assert person.status == "active"
+    assert person.kind == "warm"
+    assert person.sleep_until is None
+    assert loaded.task(person, "S0").status == "due"
+    assert "W1" not in {task.step for task in loaded.tasks_for(person)}
+    assert old_reply.status == "done"
+    with engine.begin() as conn:
+        save_g2_desk(conn, loaded)
+    with engine.connect() as conn:
+        again = load_g2_desk(conn)
+    woken = next(item for item in again.prospects if item.name == "G2 Sleep Fixture")
+    assert woken.status == "active"
+    kept = again.task(woken, "Reply")
+    assert kept.task_id == old_reply_id
+    assert kept.status == "done"
+    new_reply = again.reply(
+        woken, "S0", on=D + timedelta(days=10), by="Gurpreet", received_by="Gurpreet", how="DM", tone="neutral"
+    )
+    assert new_reply.task_id != old_reply_id
+    assert new_reply.status == "due"
+    reply_event = next(event for event in again.events if event.kind == "reply" and not getattr(event, "stored", False))
+    tapped = max(
+        (task for task in again.tasks_for(woken) if task.step == "S0"),
+        key=lambda task: task.task_id or 0,
+    )
+    assert reply_event.task_id == tapped.task_id
+    assert reply_event.task_id != old_reply_id
+    with pytest.raises(StartRefused, match="already has a Reply card"):
+        again.reply(woken, "S0", on=D + timedelta(days=10), by="Gurpreet", received_by="Gurpreet", how="DM", tone="neutral")
+    again.choose_reply(woken, "meeting booked", on=D + timedelta(days=10), by="Gurpreet")
+    replies = [task for task in again.tasks_for(woken) if task.step == "Reply"]
+    assert len(replies) == 2
+    assert next(task for task in replies if task.task_id == old_reply_id).status == "done"
+    assert next(task for task in replies if task.task_id == new_reply.task_id).status == "done"
+    assert woken.status == "meeting"
+
+
+def test_not_now_and_close_act_on_the_new_reply():
+    for outcome, status in (("not now", "not now"), ("close", "closed")):
+        desk, prospect = _asleep(D + timedelta(days=3))
+        old = desk.task(prospect, "Reply")
+        assert desk.advance(D + timedelta(days=3), by="Yiannis") is True
+        new = desk.reply(
+            prospect, "S0", on=D + timedelta(days=3), by="Yiannis", received_by="Yiannis", how="email", tone="neutral"
+        )
+        if outcome == "not now":
+            desk.choose_reply(
+                prospect, outcome, on=D + timedelta(days=3), by="Yiannis", sleep_until=D + timedelta(days=20)
+            )
+            assert prospect.sleep_until == D + timedelta(days=20)
+        else:
+            desk.choose_reply(prospect, outcome, on=D + timedelta(days=3), by="Yiannis")
+        assert old.status == "done"
+        assert new.status == "done"
+        assert prospect.status == status
+        with pytest.raises(StartRefused, match="no open Reply"):
+            desk.choose_reply(prospect, "close", on=D + timedelta(days=3), by="Yiannis")
 
 
 def test_nudge_and_sunday_summary_do_not_need_a_schedule():

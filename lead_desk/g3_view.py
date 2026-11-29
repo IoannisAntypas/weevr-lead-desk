@@ -172,8 +172,10 @@ def _open_card(desk: Desk, user_name: str, on: date, save) -> None:
     st.divider()
     company = prospect.company or "No company"
     st.subheader(f"{prospect.name} · {company} · {task.step} · {task.channel}")
+    if task.due_on:
+        st.caption(f"Due {format_due(task.due_on)}")
     if desk.is_overdue(task, on):
-        st.markdown(":red[Overdue]")
+        st.markdown(":red[Do now]")
     note = handoff_note(desk, prospect, task)
     if note:
         st.info(note)
@@ -368,9 +370,11 @@ def _row(desk, prospect, task, on, user_name, save, *, overdue: bool) -> None:
     company = prospect.company or "No company"
     label = f"{prospect.name} · {company} · {task.step} · {task.channel}"
     if overdue:
-        st.markdown(f":red[{label}]")
+        st.markdown(f":red[Do now · {label}]")
     else:
         st.markdown(label)
+    if task.due_on:
+        st.caption(f"Due {format_due(task.due_on)}")
     st.caption(f"Opener: {opener_used(prospect)}")
     st.caption(why_line(prospect))
     note = handoff_note(desk, prospect, task)

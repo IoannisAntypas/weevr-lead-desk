@@ -117,7 +117,8 @@ def test_not_accepted_by_day_5_skips_s1_and_s3_only():
     assert cards["S3"].status == "skipped"
     assert cards["S1"].reason_skipped == NOT_ACCEPTED_REASON
     assert cards["S3"].reason_skipped == NOT_ACCEPTED_REASON
-    assert cards["S2"].status == "due"
+    assert cards["S0"].status == "due"
+    assert cards["S2"].status == "waiting"
     assert cards["S4"].status == "waiting"
     assert cards["S5"].status == "waiting"
     assert cards["S4"].due_on == D + timedelta(days=12)
@@ -160,14 +161,14 @@ def test_warm_start_and_not_now_use_s0_s5_from_the_study():
     assert woken["S0"].draft == "Test study only."
 
 
-def test_overdue_at_two_days_and_reminder_at_five():
+def test_missed_from_the_next_morning_and_reminder_stays_unused():
     desk = Desk()
     prospect = _prospect(name="G2 Overdue Prospect")
     desk.start(prospect, on=D, by="Gurpreet")
     card = _by_step(desk, prospect)["S0"]
-    assert desk.is_overdue(card, D + timedelta(days=1)) is False
-    assert desk.is_overdue(card, D + timedelta(days=2)) is True
-    assert desk.needs_reminder(card, D + timedelta(days=2)) is False
+    assert desk.is_overdue(card, D) is False
+    assert desk.is_overdue(card, D + timedelta(days=1)) is True
+    assert desk.needs_reminder(card, D + timedelta(days=1)) is False
     assert desk.needs_reminder(card, D + timedelta(days=5)) is True
 
 
@@ -386,8 +387,8 @@ def test_connections_import_skips_s0_and_waits_to_confirm_known(tmp_path: Path):
     cards = _by_step(desk, prospect)
     assert cards["S0"].status == "skipped"
     assert cards["S1"].owner == "Gurpreet"
-    assert cards["S1"].due_on == D
-    assert cards["S1"].status == "due"
+    assert cards["S1"].due_on is None
+    assert cards["S1"].status == "waiting"
 
 
 def test_migration_sql_creates_only_the_six_tables_and_is_not_scheduled():

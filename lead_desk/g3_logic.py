@@ -51,7 +51,7 @@ def do_today(desk: Desk, user_name: str, on: date) -> list[tuple[Prospect, Task]
     rows = []
     for prospect in desk.prospects:
         for task in desk.tasks_for(prospect):
-            if not _mine(task, user_name) or not _open(task) or task.due_on is None:
+            if not _mine(task, user_name) or task.status != "due" or task.due_on is None:
                 continue
             if task.step == "Reply":
                 continue
@@ -84,7 +84,7 @@ def waiting_on(desk: Desk, user_name: str, on: date) -> list[tuple[Prospect, Tas
         if prospect.prospect_id not in shared:
             continue
         for task in desk.tasks_for(prospect):
-            if task.owner != other or not _open(task) or task.due_on is None:
+            if task.owner != other or task.status != "due" or task.due_on is None:
                 continue
             if task.due_on <= on:
                 rows.append((prospect, task))

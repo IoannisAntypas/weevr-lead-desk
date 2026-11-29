@@ -149,10 +149,30 @@ class Desk:
         return rows
 
     def task(self, prospect: Prospect, step: str) -> Task | None:
-        for item in self.tasks_for(prospect):
-            if item.step == step:
-                return item
-        return None
+        """The open card for this step, or the latest card if none is open."""
+        matches = [
+            item
+            for item in self.tasks
+            if item.prospect_id == prospect.prospect_id and item.step == step
+        ]
+        if not matches:
+            return None
+        matches.sort(key=lambda item: item.task_id or 0)
+        open_cards = [item for item in matches if item.status in OPEN]
+        if open_cards:
+            return open_cards[-1]
+        return matches[-1]
+
+    def current_sequence(self, prospect: Prospect) -> list[Task]:
+        """The latest S0–S5 cards. An earlier finished sequence stays in history."""
+        latest: dict[str, Task] = {}
+        for task in self.tasks:
+            if task.prospect_id != prospect.prospect_id or task.step not in {row[0] for row in COLD_STEPS}:
+                continue
+            previous = latest.get(task.step)
+            if previous is None or (task.task_id or 0) >= (previous.task_id or 0):
+                latest[task.step] = task
+        return [latest[step] for step, _owner, _channel, _offset in COLD_STEPS if step in latest]
 
     def start(
         self,
@@ -180,13 +200,17 @@ class Desk:
         self._event(prospect, "start", by, self._stamp(), detail=detail)
         return prospect
 
-    def advance(self, on: date, *, by: str = "Lead Desk") -> None:
+    def advance(self, on: date, *, by: str = "Lead Desk") -> bool:
+        """Apply the day. Returns whether anything changed, including a wake."""
+        changed = False
         for prospect in list(self.prospects):
-            self._wake_if_due(prospect, on, by)
-            self._skip_unaccepted(prospect, on, by)
-            for task in self.tasks_for(prospect):
-                if task.status == "waiting" and task.due_on is not None and task.due_on <= on:
-                    task.status = "due"
+            if self._wake_if_due(prospect, on, by):
+                changed = True
+            if self._skip_unaccepted(prospect, on, by):
+                changed = True
+            if self._enforce_one_due(prospect, on):
+                changed = True
+        return changed
 
     def accept(self, prospect: Prospect, *, on: date, by: str) -> Task:
         s0 = self._require(prospect, "S0")
@@ -198,8 +222,9 @@ class Desk:
             raise StartRefused(f"S1 is {s1.status}")
         s1.due_on = on + timedelta(days=1)
         s1.draft_due_on = s1.due_on - timedelta(days=1)
-        s1.status = "due" if s1.due_on <= on else "waiting"
+        s1.status = "waiting"
         self._resolve_days(prospect)
+        self._enforce_one_due(prospect, on)
         self._event(prospect, "accept", by, _at(on), task_id=s0.task_id, detail="S0 accepted")
         return s1
 
@@ -232,6 +257,8 @@ class Desk:
             task_id=task.task_id,
             detail=f"{step} version {version or ''}".strip(),
         )
+        self._release_next(prospect, task, on)
+        self._enforce_one_due(prospect, on)
         return task
 
     def reply(
@@ -247,7 +274,8 @@ class Desk:
     ) -> Task:
         if tone not in TONES:
             raise StartRefused(f"tone must be one of {TONES}")
-        if self.task(prospect, "Reply") is not None:
+        existing = self.task(prospect, "Reply")
+        if existing is not None and existing.status in OPEN:
             raise StartRefused("this prospect already has a Reply card")
         self.advance(on, by=by)
         tapped = self._require(prospect, step)
@@ -279,7 +307,9 @@ class Desk:
     ) -> None:
         if outcome not in OUTCOMES:
             raise StartRefused(f"outcome must be one of {OUTCOMES}")
-        reply = self._require(prospect, "Reply")
+        reply = self.task(prospect, "Reply")
+        if reply is None or reply.status not in OPEN:
+            raise StartRefused("no open Reply card")
         if outcome == "meeting booked":
             prospect.status = "meeting"
             kind = "meeting"
@@ -323,6 +353,8 @@ class Desk:
         task.status = "skipped"
         task.reason_skipped = reason.strip()
         self._event(prospect, "note", by, self._stamp(), task_id=task.task_id, detail=f"skip {step}: {task.reason_skipped}")
+        self._release_next(prospect, task, on)
+        self._enforce_one_due(prospect, on)
         return task
 
     def drop(self, prospect: Prospect, *, on: date, by: str) -> None:
@@ -385,7 +417,7 @@ class Desk:
         return result
 
     def progress(self, prospect: Prospect) -> dict:
-        sequence = [task for task in self.tasks_for(prospect) if task.step != "Reply"]
+        sequence = self.current_sequence(prospect)
         sent = [task for task in sequence if task.status == "done"]
         last = None
         if sent:
@@ -416,7 +448,8 @@ class Desk:
         }
 
     def is_overdue(self, task: Task, on: date) -> bool:
-        return _days_late(task, on) >= 2
+        """Missed from the next morning. needs_reminder stays unused."""
+        return _days_late(task, on) >= 1
 
     def needs_reminder(self, task: Task, on: date) -> bool:
         return _days_late(task, on) >= 5
@@ -492,19 +525,18 @@ class Desk:
             s1.owner = "Gurpreet"
         elif prospect.connected_yiannis:
             s1.owner = "Yiannis"
-        s1.due_on = on
-        s1.draft_due_on = on - timedelta(days=1)
-        s1.status = "due"
+        s1.status = "waiting"
         self._event(prospect, "skip", by, _at(on), task_id=s0.task_id, detail=ALREADY_CONNECTED_REASON)
 
-    def _skip_unaccepted(self, prospect: Prospect, on: date, by: str) -> None:
+    def _skip_unaccepted(self, prospect: Prospect, on: date, by: str) -> bool:
         if prospect.started_on is None:
-            return
+            return False
         if on < prospect.started_on + timedelta(days=5):
-            return
+            return False
         s0 = self.task(prospect, "S0")
         if s0 is None or s0.accepted or s0.status == "skipped":
-            return
+            return False
+        changed = False
         for step in ("S1", "S3"):
             task = self.task(prospect, step)
             if task is None or task.status not in OPEN:
@@ -512,10 +544,13 @@ class Desk:
             task.status = "skipped"
             task.reason_skipped = NOT_ACCEPTED_REASON
             self._event(prospect, "skip", by, _at(on), task_id=task.task_id, detail=NOT_ACCEPTED_REASON)
+            changed = True
+        return changed
 
-    def _wake_if_due(self, prospect: Prospect, on: date, by: str) -> None:
-        if prospect.status != "not now" or prospect.sleep_until is None or on < prospect.sleep_until:
-            return
+    def _wake_if_due(self, prospect: Prospect, on: date, by: str) -> bool:
+        wake_on = as_date(prospect.sleep_until)
+        if prospect.status != "not now" or wake_on is None or on < wake_on:
+            return False
         prospect.status = "active"
         prospect.kind = "warm"
         prospect.sleep_until = None
@@ -524,6 +559,7 @@ class Desk:
         self._resolve_days(prospect)
         self._write_study_drafts(prospect, by)
         self._event(prospect, "wake", by, self._stamp(), detail="warm; S0-S5 from study")
+        return True
 
     def _closed_recently(self, prospect: Prospect, on: date) -> bool:
         rows = [prospect]
@@ -597,6 +633,63 @@ class Desk:
             moment = self._last_stamp + timedelta(microseconds=1)
         self._last_stamp = moment
         return moment
+
+    def _s0_card(self, prospect: Prospect) -> Task | None:
+        for task in self.current_sequence(prospect):
+            if task.step == "S0":
+                return task
+        return None
+
+    def _s1_accepted(self, prospect: Prospect) -> bool:
+        s0 = self._s0_card(prospect)
+        return bool(s0 and s0.accepted)
+
+    def _s0_settled(self, prospect: Prospect) -> bool:
+        s0 = self._s0_card(prospect)
+        return bool(s0 and s0.status in ("done", "skipped"))
+
+    def _enforce_one_due(self, prospect: Prospect, on: date) -> bool:
+        """Only the earliest open S0–S5 step may be due. Later steps stay waiting."""
+        changed = False
+        open_steps = [task for task in self.current_sequence(prospect) if task.status in OPEN]
+        earliest = open_steps[0] if open_steps else None
+        can = False
+        if earliest is not None and earliest.due_on is not None and earliest.due_on <= on:
+            if earliest.step == "S1":
+                can = self._s1_accepted(prospect) and self._s0_settled(prospect)
+            else:
+                can = True
+        for task in open_steps:
+            want = "due" if can and task is earliest else "waiting"
+            if task.status != want:
+                task.status = want
+                changed = True
+        return changed
+
+    def _release_next(self, prospect: Prospect, closed: Task, on: date) -> None:
+        """After Sent or Skip, the next open step keeps a future date or moves to the next day."""
+        sequence = self.current_sequence(prospect)
+        seen = False
+        earlier_open = False
+        nxt = None
+        for task in sequence:
+            if task.task_id == closed.task_id:
+                seen = True
+                continue
+            if not seen and task.status in OPEN:
+                earlier_open = True
+            if seen and task.status in OPEN and nxt is None:
+                nxt = task
+        if earlier_open or nxt is None:
+            return
+        if nxt.step == "S1" and not self._s1_accepted(prospect):
+            return
+        earliest = on + timedelta(days=1)
+        if nxt.due_on is None or nxt.due_on < earliest:
+            nxt.due_on = earliest
+        nxt.draft_due_on = None if nxt.due_on is None else nxt.due_on - timedelta(days=1)
+        nxt.status = "waiting"
+        self._resolve_days(prospect)
 
     def _add_task(
         self,
