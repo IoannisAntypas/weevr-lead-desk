@@ -9,6 +9,7 @@ from lead_desk.logic import (
     group_label,
     is_author,
     locks_from_contacts,
+    london_today,
     normalize_group,
     on_today_list,
     person_key,
@@ -19,6 +20,7 @@ from lead_desk.logic import (
     tier_label,
     urgency,
 )
+from lead_desk.people_list import contact_people
 from lead_desk.queries import latest_run_id
 
 
@@ -168,6 +170,7 @@ def build_model(desk: dict, today: date | None = None) -> dict:
         "outreach": list(desk.get("outreach") or []),
         "variants": list(desk.get("variants") or []),
         "companies": list(companies.values()),
+        "contact_people": contact_people(desk, london_today()),
     }
 
 

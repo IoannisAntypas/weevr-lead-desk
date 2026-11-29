@@ -622,6 +622,37 @@ def render_pipeline(model: dict) -> None:
             drop_dialog("series", lead["series_id"], f"{lead['company']} · {lead['name']}")
 
 
+def render_contact_people(rows: list[dict]) -> None:
+    """Read-only tagged list. Does not start anyone and does not write."""
+    count = len(rows)
+    noun = "person" if count == 1 else "people"
+    st.caption("These people are not started on the outreach sequence.")
+    st.caption(f"{count} {noun}.")
+    if not rows:
+        st.caption("No people yet.")
+        return
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {
+                    "Name": row["name"],
+                    "Company": row["company"],
+                    "Title": row["title"],
+                    "Role": row["role"],
+                    "Series": row["series"],
+                    "Next study": row["next_study"],
+                    "Next edition": format_date(row.get("next_on")),
+                    "Last study": row["last_study"],
+                    "Found": row["found"],
+                }
+                for row in rows
+            ]
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+
+
 def render_people(model: dict) -> None:
     firms = ["All", *sorted({person["company"] for person in model["people"]})]
     c1, c2, c3 = st.columns(3)
@@ -632,42 +663,18 @@ def render_people(model: dict) -> None:
     with c3:
         multi = st.toggle("3+ series only", key="people_multi")
     needle = query.strip().lower()
-    rows = []
-    for person in model["people"]:
+    tagged = []
+    for person in model.get("contact_people") or []:
         if firm != "All" and person["company"] != firm:
             continue
         if multi and not person["flag"]:
             continue
         if needle and needle not in f"{person['name']} {person['title']}".lower():
             continue
-        rows.append(person)
-    st.caption("One row per person. The 60-day lock runs from the latest contact and includes the 60th day. Flag marks someone on 3 or more series.")
-    if not rows:
-        st.info("No people match.")
-    else:
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    {
-                        "Name": person["name"],
-                        "Company": person["company"],
-                        "Title": person["title"],
-                        "Group": ", ".join(person["groups"]),
-                        "Series": "; ".join(person["series"]),
-                        "Count": person["count"],
-                        "Contact stage": stage_label(person.get("contact_stage") or 0),
-                        "Status": person.get("status_label") or "",
-                        "Flag": "Covers 3+ series" if person["flag"] else "",
-                        "Author on": int(person["author_on"] or 0),
-                        "Contact lock (60 days)": f"Locked until {format_date(person['lock_until'])}" if person["lock_until"] else "",
-                    }
-                    for person in rows
-                ]
-            ),
-            hide_index=True,
-            width="stretch",
-        )
+        tagged.append(person)
+    render_contact_people(tagged)
     st.subheader("Log a contact")
+    st.caption("The 60-day lock runs from the latest contact and includes the 60th day.")
     if not model["people"]:
         st.caption("Sync a radar file before logging contacts.")
         return

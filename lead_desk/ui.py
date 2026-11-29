@@ -26,7 +26,16 @@ from lead_desk.g3_view import (
 from lead_desk.logic import london_today
 from lead_desk.outreach_view import render_ab_results, render_outreach
 from lead_desk.quality_view import render_quality
-from lead_desk.views import render_archive, render_audit, render_exports, render_leads, render_people, render_pipeline, render_today
+from lead_desk.views import (
+    render_archive,
+    render_audit,
+    render_contact_people,
+    render_exports,
+    render_leads,
+    render_people,
+    render_pipeline,
+    render_today,
+)
 
 MAIN_VIEWS = ["Today", "Pipeline", "Pilot"]
 MORE_VIEWS = [
@@ -296,6 +305,8 @@ def main() -> None:
         if g2_desk.advance(london_today(), by=founder_name_safe(user_name) or "Lead Desk"):
             _save_g2()
 
+    if view == "Today":
+        render_contact_people(model.get("contact_people") or [])
     if view in ("Today", "Pipeline", "Pilot") and g2_error:
         st.error("Task cards could not be loaded. Nothing was written. " + g2_error)
     elif view == "Today" and g2_desk is not None:
