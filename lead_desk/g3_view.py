@@ -37,8 +37,32 @@ def how_we_work_text() -> str:
     return HOW_WE_WORK.read_text(encoding="utf-8")
 
 
+def contact_now_explanation() -> str:
+    """How the Contact now tab chooses people, and what is not applied yet."""
+    return (
+        "Contact now shows your own next steps on people who have already been "
+        "started on the outreach sequence. A person is due there when their current "
+        "step is due today or earlier. It does not yet pick new people by how soon "
+        "their study is. The page can look empty when nobody has been started, or "
+        "when nothing is due today. The 339 people and their studies are under More.\n\n"
+        "More, then Radar today, is the older study-date list. It marks a series "
+        "Contact now when the next edition is 0 to 60 days away, Coming up when it "
+        "is 61 to 120 days away, and Overdue when the expected date has passed and "
+        "is still within 6 months. Series below the sample-size threshold are hidden. "
+        "Dropped series are not shown.\n\n"
+        "A rule that Contact now should mean the next edition is 60 days to 5 calendar "
+        "months away has been proposed. It is not applied yet."
+    )
+
+
+def _show_contact_now_explanation() -> None:
+    st.subheader("How Contact now is chosen")
+    st.markdown(contact_now_explanation())
+
+
 def render_today_page(desk: Desk, user_name: str, on: date, save) -> None:
     _phone_style()
+    _show_contact_now_explanation()
     if st.button("How we work", key="g3-how-link", width="stretch"):
         st.session_state.pending_nav = "How we work"
         st.rerun()
@@ -147,6 +171,7 @@ def render_pilot_page(desk: Desk) -> None:
 
 def render_how_we_work() -> None:
     _phone_style()
+    _show_contact_now_explanation()
     st.markdown(how_we_work_text())
 
 

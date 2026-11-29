@@ -68,6 +68,36 @@ def test_saved_sent_is_visible_to_the_other_founder(db_url):
     assert loaded.person_id is None
 
 
+def test_how_we_work_page_shows_the_same_explanation():
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_file(str(ROOT / "scripts" / "g3_preview.py"))
+    app.query_params["page"] = "How we work"
+    app.run()
+    assert not app.exception
+    shown = " ".join(item.value for item in list(app.markdown) + list(app.subheader))
+    assert "How Contact now is chosen" in shown
+    assert "It is not applied yet." in shown
+    assert "Open Today and work through Do today" in shown
+
+
+def test_contact_now_explanation_matches_what_the_app_does():
+    from lead_desk.g3_view import contact_now_explanation
+
+    text = contact_now_explanation()
+    assert "already been started on the outreach sequence" in text
+    assert "due today or earlier" in text
+    assert "does not yet pick new people" in text
+    assert "339 people" in text
+    assert "0 to 60 days" in text
+    assert "61 to 120 days" in text
+    assert "within 6 months" in text
+    assert "sample-size threshold" in text
+    assert "Dropped series are not shown." in text
+    assert "60 days to 5 calendar months away has been proposed" in text
+    assert "It is not applied yet." in text
+
+
 def test_how_we_work_file_is_shown_as_stored():
     text = how_we_work_text()
     assert text == (ROOT / "how_we_work.md").read_text(encoding="utf-8")
@@ -87,6 +117,8 @@ def test_today_screen_renders_the_handoff_for_yiannis():
     text = " ".join(item.value for item in list(app.markdown) + list(app.info))
     assert "G2 Test Prospect" in text
     assert "Gurpreet sent S1 to G2 Test Prospect." in text
+    assert "How Contact now is chosen" in " ".join(item.value for item in app.subheader)
+    assert "It is not applied yet." in text
 
 
 def test_same_day_sends_name_s1_not_s0():
