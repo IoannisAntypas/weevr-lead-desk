@@ -134,19 +134,13 @@ def test_same_day_moves_the_later_card_forward_one_day():
     assert cards["S4"].due_on == D + timedelta(days=12)
 
 
-def test_warm_start_and_not_now_returns_as_warm():
+def test_warm_start_creates_no_cards_and_not_now_stays_without_w1_w2():
     desk = Desk()
     warm = _prospect(name="G2 Warm Prospect", kind="warm")
     desk.start(warm, on=D, by="Yiannis")
-    cards = _by_step(desk, warm)
-    assert list(cards) == ["W1", "W2"]
-    assert (cards["W1"].owner, cards["W1"].channel, cards["W1"].due_on, cards["W1"].status) == (
-        "Yiannis",
-        "email",
-        D,
-        "due",
-    )
-    assert (cards["W2"].owner, cards["W2"].channel, cards["W2"].due_on) == ("Gurpreet", "DM", D + timedelta(days=5))
+    assert warm.status == "active"
+    assert warm.kind == "warm"
+    assert desk.tasks_for(warm) == []
 
     cold = _prospect(name="G2 Sleep Prospect")
     desk.start(cold, on=D, by="Gurpreet")
@@ -156,13 +150,8 @@ def test_warm_start_and_not_now_returns_as_warm():
     desk.advance(D + timedelta(days=10), by="Yiannis")
     assert cold.status == "active"
     assert cold.kind == "warm"
-    woken = _by_step(desk, cold)
-    assert (woken["W1"].owner, woken["W1"].due_on, woken["W1"].channel) == ("Yiannis", D + timedelta(days=10), "email")
-    assert (woken["W2"].owner, woken["W2"].due_on, woken["W2"].channel) == (
-        "Gurpreet",
-        D + timedelta(days=15),
-        "DM",
-    )
+    assert "W1" not in _by_step(desk, cold)
+    assert "W2" not in _by_step(desk, cold)
 
 
 def test_overdue_at_two_days_and_reminder_at_five():
@@ -212,10 +201,17 @@ def test_locks_refuse_start():
     history = Desk()
     known = _prospect(name="G2 History Prospect", person_id=880001)
     history.contact_history.append(
-        {"person_id": 880001, "sent_on": D - timedelta(days=3), "linkedin_url": "", "person_name": "G2 fixture"}
+        {"person_id": "880001", "sent_on": str(D - timedelta(days=3)), "linkedin_url": "", "person_name": "G2 fixture"}
+    )
+    history.start(known, on=D, by="Gurpreet")
+    assert known.status == "active"
+
+    locked_history = Desk(enforce_contact_locks=True)
+    locked_history.contact_history.append(
+        {"person_id": "880001", "sent_on": str(D - timedelta(days=3)), "linkedin_url": "", "person_name": "G2 fixture"}
     )
     with pytest.raises(StartRefused, match="60 days"):
-        history.start(known, on=D, by="Gurpreet")
+        locked_history.start(_prospect(name="G2 History Prospect", person_id=880001), on=D, by="Gurpreet")
 
     other = Desk()
     other.contact_history.append(
@@ -227,13 +223,13 @@ def test_locks_refuse_start():
 
     logged = Desk()
     row = _prospect(name="G2 Log Prospect", person_id=880003)
-    with pytest.raises(StartRefused, match="60 days"):
-        logged.start(
-            row,
-            on=D,
-            by="Gurpreet",
-            contact_log=[{"person_id": 880003, "contact_date": D - timedelta(days=1)}],
-        )
+    logged.start(
+        row,
+        on=D,
+        by="Gurpreet",
+        contact_log=[{"person_id": "880003", "contact_date": str(D - timedelta(days=1))}],
+    )
+    assert row.status == "active"
     unnamed = _prospect(name="G2 No Person")
     logged.start(
         unnamed,
@@ -245,24 +241,46 @@ def test_locks_refuse_start():
     assert unnamed.status == "active"
 
 
-def test_person_226_contact_log_refuses_start_and_227_does_not_match():
-    desk = Desk()
-    locked = _prospect(name="G2 lock check", person_id=226, series_id=2, company_id=1)
-    with pytest.raises(StartRefused, match="60 days"):
-        desk.start(locked, on=D, by="Gurpreet", contact_log=PERSON_226_LOG)
-    assert locked.status != "active"
-    assert locked.prospect_id is None
+def test_person_226_strings_match_ints_only_when_the_contact_lock_is_on():
+    from lead_desk.g2_engine import as_date, same_id
 
-    other = Desk()
-    not_226 = _prospect(name="G2 fixture", person_id=227)
+    assert same_id(226, "226")
+    assert as_date("2026-11-20") == date(2026, 11, 20)
+    string_log = [
+        {"person_id": "226", "series_id": "2", "company_id": "1", "contact_date": "2026-11-20", "business": "Weevr"},
+        {"person_id": "226", "series_id": "2", "company_id": "1", "contact_date": "2026-11-20", "business": "Weevr"},
+    ]
+    off = Desk()
+    unlocked = _prospect(name="G2 lock check", person_id="226", series_id=2, company_id=1)
+    off.start(unlocked, on=D, by="Gurpreet", contact_log=string_log)
+    assert unlocked.status == "active"
+
+    for log in (PERSON_226_LOG, string_log):
+        locked_desk = Desk(enforce_contact_locks=True)
+        locked = _prospect(name="G2 lock check", person_id=226 if log is PERSON_226_LOG else "226", series_id=2, company_id=1)
+        with pytest.raises(StartRefused, match="60 days"):
+            locked_desk.start(locked, on=D, by="Gurpreet", contact_log=log)
+        assert locked.status != "active"
+
+    other = Desk(enforce_contact_locks=True)
+    not_226 = _prospect(name="G2 fixture", person_id="227")
     other.start(
         not_226,
         on=D,
         by="Gurpreet",
-        contact_log=[{"person_id": 226, "contact_date": date(2026, 11, 20), "name": "G2 fixture"}],
+        contact_log=[{"person_id": "226", "contact_date": "2026-11-20", "name": "G2 fixture"}],
     )
-    assert not_226.person_id == 227
+    assert not_226.person_id == "227"
     assert not_226.status == "active"
+
+
+def test_already_active_person_id_matches_int_and_string():
+    desk = Desk()
+    first = _prospect(name="G2 Active Id", person_id=42)
+    desk.start(first, on=D, by="Gurpreet")
+    second = _prospect(name="G2 Active Id Again", person_id="42")
+    with pytest.raises(StartRefused, match="already active"):
+        desk.start(second, on=D, by="Gurpreet")
 
 
 def test_arachne_is_blocked():

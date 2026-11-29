@@ -112,9 +112,16 @@ class DeskEvent:
 
 
 class Desk:
-    """The six new tables, held in lists. Existing tables are not stored here."""
+    """The six new tables, held in lists. Existing tables are not stored here.
 
-    def __init__(self) -> None:
+    Contact-log, contact-history, and lock-date checks are off unless
+    ``enforce_contact_locks`` is true. This first build treats the list as
+    not yet messaged. Already active, closed in 60 days, Do not send, and
+    Arachne still refuse a start.
+    """
+
+    def __init__(self, *, enforce_contact_locks: bool = False) -> None:
+        self.enforce_contact_locks = enforce_contact_locks
         self.prospects: list[Prospect] = []
         self.tasks: list[Task] = []
         self.drafts: list[dict] = []
@@ -156,8 +163,12 @@ class Desk:
         self._note_linkedin(prospect, by, on)
         prospect.status = "active"
         prospect.started_on = on
-        prospect.kind = "warm" if prospect.kind == "warm" else "cold"
-        steps = WARM_STEPS if prospect.kind == "warm" else COLD_STEPS
+        if prospect.kind == "warm":
+            # W1/W2 stay defined below and are not scheduled. No replacement sequence.
+            self._event(prospect, "start", by, _at(on), detail="warm; no cards")
+            return prospect
+        prospect.kind = "cold"
+        steps = COLD_STEPS
         for step, owner, channel, offset in steps:
             due = None if offset is None else on + timedelta(days=offset)
             status = "waiting"
@@ -381,33 +392,35 @@ class Desk:
             raise StartRefused("Do not send")
         if prospect.status == "active":
             raise StartRefused("already active")
-        if prospect.person_id is not None:
-            for other in self.prospects:
-                if other.person_id == prospect.person_id and other.status == "active":
-                    raise StartRefused("already active")
-        if prospect.status == "closed" and prospect.closed_on is not None:
-            if on - prospect.closed_on <= timedelta(days=60):
+        for other in self.prospects:
+            if other.status == "active" and same_id(other.person_id, prospect.person_id):
+                raise StartRefused("already active")
+        closed_on = as_date(prospect.closed_on)
+        if prospect.status == "closed" and closed_on is not None:
+            if on - closed_on <= timedelta(days=60):
                 raise StartRefused("closed in the last 60 days")
-        if prospect.lock_date is not None and on <= prospect.lock_date:
+        if not self.enforce_contact_locks:
+            return
+        lock_date = as_date(prospect.lock_date)
+        if lock_date is not None and on <= lock_date:
             raise StartRefused("messaged in the last 60 days")
         if self._messaged(prospect, on):
             raise StartRefused("messaged in the last 60 days")
-        if prospect.person_id is not None:
-            window = on - timedelta(days=60)
-            for row in contact_log:
-                if row.get("person_id") != prospect.person_id:
-                    continue
-                contacted = row.get("contact_date")
-                if contacted is not None and contacted >= window and contacted <= on:
-                    raise StartRefused("messaged in the last 60 days")
+        window = on - timedelta(days=60)
+        for row in contact_log:
+            if not same_id(row.get("person_id"), prospect.person_id):
+                continue
+            contacted = as_date(row.get("contact_date"))
+            if contacted is not None and contacted >= window and contacted <= on:
+                raise StartRefused("messaged in the last 60 days")
 
     def _messaged(self, prospect: Prospect, on: date) -> bool:
         window = on - timedelta(days=60)
         for row in self.contact_history:
-            sent = row.get("sent_on")
+            sent = as_date(row.get("sent_on"))
             if sent is None or sent < window or sent > on:
                 continue
-            if prospect.person_id is not None and row.get("person_id") == prospect.person_id:
+            if same_id(row.get("person_id"), prospect.person_id):
                 return True
             row_url = row.get("linkedin_url") or ""
             if any(_same_url(url, row_url) for url in self.match_urls(prospect)):
@@ -473,12 +486,7 @@ class Desk:
         prospect.kind = "warm"
         prospect.sleep_until = None
         prospect.started_on = on
-        if self.task(prospect, "W1") is None:
-            self._add_task(prospect, "W1", "Yiannis", "email", on, "due", by)
-            w2_due = on + timedelta(days=5)
-            self._add_task(prospect, "W2", "Gurpreet", "DM", w2_due, "waiting", by)
-            self._resolve_days(prospect)
-        self._event(prospect, "wake", by, _at(on), detail="warm")
+        self._event(prospect, "wake", by, _at(on), detail="warm; no cards")
 
     def _add_task(
         self,
@@ -569,6 +577,31 @@ def _days_late(task: Task, on: date) -> int:
     if task.due_on is None or task.status not in OPEN:
         return 0
     return (on - task.due_on).days
+
+
+def same_id(left, right) -> bool:
+    """True when two ids are the same value, including int 226 and str '226'."""
+    if left is None or right is None:
+        return False
+    left_text = str(left).strip()
+    right_text = str(right).strip()
+    if not left_text or not right_text:
+        return False
+    return left_text == right_text
+
+
+def as_date(value):
+    """Date from a date, datetime, or an ISO string such as '2026-11-20'."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value).strip()
+    if not text:
+        return None
+    return date.fromisoformat(text[:10])
 
 
 def _same_url(left: str, right: str) -> bool:

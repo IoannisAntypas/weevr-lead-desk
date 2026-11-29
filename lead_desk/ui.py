@@ -12,12 +12,36 @@ from lead_desk.db import get_engine
 from lead_desk.model import build_model, live_leads
 from lead_desk.queries import load_desk
 from lead_desk.urls import lookup_setting
+from lead_desk.g2_engine import Desk
+from lead_desk.g2_store import load_g2_desk, save_g2_desk
+from lead_desk.g3_view import (
+    preview_nudge,
+    render_how_we_work,
+    render_pilot_page,
+    render_pipeline_page,
+    render_sunday_page,
+    render_today_page,
+)
+from lead_desk.logic import london_today
 from lead_desk.outreach_view import render_ab_results, render_outreach
 from lead_desk.quality_view import render_quality
 from lead_desk.views import render_archive, render_audit, render_exports, render_leads, render_people, render_pipeline, render_today
 
-MAIN_VIEWS = ["Outreach", "Pipeline", "Research"]
-MORE_VIEWS = ["Today", "People", "Archive", "Exports", "Audit", "Quality", "Results"]
+MAIN_VIEWS = ["Today", "Pipeline", "Pilot"]
+MORE_VIEWS = [
+    "Research",
+    "Outreach",
+    "Desk pipeline",
+    "Radar today",
+    "People",
+    "Archive",
+    "Exports",
+    "Audit",
+    "Quality",
+    "Results",
+    "How we work",
+    "Sunday draft",
+]
 VIEW_ALIASES = {"Leads": "Research"}
 
 
@@ -109,7 +133,7 @@ def _init_filters() -> None:
     st.session_state.setdefault("business", "Weevr")
     st.session_state.setdefault("query", "")
     st.session_state.setdefault("all_cols", False)
-    st.session_state.setdefault("view", "Outreach")
+    st.session_state.setdefault("view", "Today")
     st.session_state.setdefault("outreach_firm", "All")
     st.session_state.setdefault("outreach_tier", "All")
     st.session_state.setdefault("outreach_stage", "All")
@@ -171,9 +195,9 @@ def main() -> None:
     if pending in MAIN_VIEWS + MORE_VIEWS:
         st.session_state.view = pending
         st.session_state.main_nav = pending if pending in MAIN_VIEWS else None
-    view = st.session_state.get("view") or "Outreach"
+    view = st.session_state.get("view") or "Today"
     if view not in MAIN_VIEWS + MORE_VIEWS:
-        view = "Outreach"
+        view = "Today"
         st.session_state.view = view
     if "main_nav" not in st.session_state:
         st.session_state.main_nav = view if view in MAIN_VIEWS else None
@@ -185,17 +209,26 @@ def main() -> None:
             key="main_nav",
             required=False,
             format_func=lambda name: {
-                "Outreach": "Outreach",
+                "Today": "Today",
                 "Pipeline": "Pipeline",
-                "Research": f"Research ({len(live)})",
+                "Pilot": "Pilot",
             }[name],
             label_visibility="collapsed",
             width="stretch",
         )
     with more:
         with st.popover("More", width="stretch"):
-            if st.button("Today", key="more-today", width="stretch"):
-                st.session_state.pending_nav = "Today"
+            if st.button(f"Research ({len(live)})", key="more-research", width="stretch"):
+                st.session_state.pending_nav = "Research"
+                st.rerun()
+            if st.button("Outreach", key="more-outreach", width="stretch"):
+                st.session_state.pending_nav = "Outreach"
+                st.rerun()
+            if st.button("Desk pipeline", key="more-desk-pipeline", width="stretch"):
+                st.session_state.pending_nav = "Desk pipeline"
+                st.rerun()
+            if st.button("Radar today", key="more-radar-today", width="stretch"):
+                st.session_state.pending_nav = "Radar today"
                 st.rerun()
             if st.button(f"People ({people_count})", key="more-people", width="stretch"):
                 st.session_state.pending_nav = "People"
@@ -215,18 +248,29 @@ def main() -> None:
             if st.button("A/B results", key="more-results", width="stretch"):
                 st.session_state.pending_nav = "Results"
                 st.rerun()
+            if st.button("How we work", key="more-how", width="stretch"):
+                st.session_state.pending_nav = "How we work"
+                st.rerun()
+            if st.button("Sunday draft", key="more-sunday", width="stretch"):
+                st.session_state.pending_nav = "Sunday draft"
+                st.rerun()
     if picked in MAIN_VIEWS and picked != view:
         st.session_state.view = picked
         st.rerun()
-    view = st.session_state.get("view") or "Outreach"
+    view = st.session_state.get("view") or "Today"
     more_labels = {
-        "Today": "Today",
+        "Research": "Research",
+        "Outreach": "Outreach",
+        "Desk pipeline": "Desk pipeline",
+        "Radar today": "Radar today",
         "People": "People",
         "Archive": "Archive",
         "Exports": "Exports & runs",
         "Audit": "Audit",
         "Quality": "Data quality",
         "Results": "A/B results",
+        "How we work": "How we work",
+        "Sunday draft": "Sunday draft",
     }
     if view in more_labels:
         st.caption(more_labels[view])
@@ -235,13 +279,32 @@ def main() -> None:
             "No Study Radar data yet. On a machine that can reach Postgres, run "
             "`python -m sync.upsert path/to/radar.db` or `python scripts/seed_sample.py`."
         )
-    if view == "Outreach":
-        render_outreach(model)
+    g2_desk = _g2_desk(engine)
+    user_name = (user.get("name") or "").strip()
+
+    def _save_g2() -> None:
+        with engine.begin() as conn:
+            save_g2_desk(conn, g2_desk)
+
+    if view == "Today":
+        render_today_page(g2_desk, user_name, london_today(), _save_g2)
+        st.caption(preview_nudge(g2_desk, user_name, london_today()))
+        st.caption("Nudge preview only. Not scheduled and not sent.")
     elif view == "Pipeline":
+        render_pipeline_page(g2_desk, user_name)
+    elif view == "Pilot":
+        render_pilot_page(g2_desk)
+    elif view == "How we work":
+        render_how_we_work()
+    elif view == "Sunday draft":
+        render_sunday_page([])
+    elif view == "Outreach":
+        render_outreach(model)
+    elif view == "Desk pipeline":
         render_pipeline(model)
     elif view == "Research":
         render_leads(model)
-    elif view == "Today":
+    elif view == "Radar today":
         render_today(model)
     elif view == "People":
         render_people(model)
@@ -255,3 +318,12 @@ def main() -> None:
         render_ab_results(model)
     else:
         render_exports(model)
+
+
+def _g2_desk(engine) -> Desk:
+    """Load the six new tables. A missing table leaves Today empty."""
+    try:
+        with engine.connect() as conn:
+            return load_g2_desk(conn)
+    except Exception:
+        return Desk()

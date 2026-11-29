@@ -1,0 +1,272 @@
+"""Read and write only the six G2 tables.
+
+The statements name prospects, tasks, drafts, and events. They do not name
+the sixteen existing tables.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import text
+
+from lead_desk.g2_engine import Desk, DeskEvent, Prospect, Task, as_date
+
+
+def load_g2_desk(conn) -> Desk:
+    desk = Desk()
+    for row in conn.execute(
+        text(
+            """
+            SELECT prospect_id, name, company, kind, status, known, together, trigger, study,
+                   email, linkedin_url, connected_yiannis, connected_gurpreet, lock_date, batch,
+                   business, sleep_until, closed_on, started_on, person_id, series_id, opp_id,
+                   company_id
+            FROM prospects
+            ORDER BY prospect_id
+            """
+        )
+    ).mappings():
+        prospect = Prospect(
+            name=row["name"],
+            batch=row["batch"] or "",
+            kind=row["kind"] or "cold",
+            status=row["status"] or "",
+            person_id=row["person_id"],
+            series_id=row["series_id"],
+            opp_id=row["opp_id"],
+            company_id=row["company_id"],
+            company=row["company"] or "",
+            known=row["known"] or "",
+            together=row["together"] or "",
+            trigger=row["trigger"] or "",
+            study=row["study"] or "",
+            email=row["email"] or "",
+            linkedin_url=row["linkedin_url"] or "",
+            connected_yiannis=bool(row["connected_yiannis"]),
+            connected_gurpreet=bool(row["connected_gurpreet"]),
+            lock_date=as_date(row["lock_date"]),
+            business=row["business"] or "Weevr",
+            prospect_id=row["prospect_id"],
+            started_on=as_date(row["started_on"]),
+            sleep_until=as_date(row["sleep_until"]),
+            closed_on=as_date(row["closed_on"]),
+        )
+        prospect.stored = True
+        desk.prospects.append(prospect)
+    for row in conn.execute(
+        text(
+            """
+            SELECT task_id, prospect_id, draft_id, step, owner, channel, due_on, status, draft,
+                   version_sent, text_sent, time_sent, sent_by, reason_skipped, draft_due_on,
+                   lint_fail_count, show_template
+            FROM tasks
+            ORDER BY task_id
+            """
+        )
+    ).mappings():
+        task = Task(
+            prospect_id=row["prospect_id"],
+            step=row["step"],
+            owner=row["owner"],
+            channel=row["channel"],
+            due_on=as_date(row["due_on"]),
+            status=row["status"],
+            draft=row["draft"] or "",
+            version_sent=row["version_sent"],
+            text_sent=row["text_sent"] or "",
+            time_sent=row["time_sent"],
+            sent_by=row["sent_by"],
+            reason_skipped=row["reason_skipped"] or "",
+            task_id=row["task_id"],
+            draft_due_on=as_date(row["draft_due_on"]),
+            lint_fail_count=row["lint_fail_count"] or 0,
+            show_template=bool(row["show_template"]),
+        )
+        task.stored = True
+        desk.tasks.append(task)
+    for row in conn.execute(
+        text(
+            """
+            SELECT event_id, prospect_id, task_id, kind, detail, actor, happened_at
+            FROM events
+            ORDER BY event_id
+            """
+        )
+    ).mappings():
+        event = DeskEvent(
+            prospect_id=row["prospect_id"],
+            kind=row["kind"],
+            actor=row["actor"],
+            happened_at=row["happened_at"],
+            task_id=row["task_id"],
+            detail=row["detail"] or "",
+            event_id=row["event_id"],
+        )
+        event.stored = True
+        desk.events.append(event)
+        if event.kind == "accept":
+            for task in desk.tasks:
+                if task.prospect_id == event.prospect_id and task.step == "S0":
+                    task.accepted = True
+    return desk
+
+
+def save_g2_desk(conn, desk: Desk) -> None:
+    """Insert new rows and update prospects and tasks. Events are append-only."""
+    id_map: dict[int, int] = {}
+    for prospect in desk.prospects:
+        if getattr(prospect, "stored", False):
+            conn.execute(
+                text(
+                    """
+                    UPDATE prospects SET
+                        status = :status, kind = :kind, known = :known, together = :together,
+                        trigger = :trigger, study = :study, email = :email, linkedin_url = :linkedin_url,
+                        lock_date = :lock_date, sleep_until = :sleep_until, closed_on = :closed_on,
+                        started_on = :started_on, batch = :batch, business = :business,
+                        updated_at = now()
+                    WHERE prospect_id = :prospect_id
+                    """
+                ),
+                _prospect_params(prospect),
+            )
+            continue
+        new_id = conn.execute(
+            text(
+                """
+                INSERT INTO prospects (
+                    name, company, kind, status, known, together, trigger, study, email, linkedin_url,
+                    connected_yiannis, connected_gurpreet, lock_date, batch, business, sleep_until,
+                    closed_on, started_on, person_id, series_id, opp_id, company_id, created_by
+                ) VALUES (
+                    :name, :company, :kind, :status, :known, :together, :trigger, :study, :email,
+                    :linkedin_url, :connected_yiannis, :connected_gurpreet, :lock_date, :batch,
+                    :business, :sleep_until, :closed_on, :started_on, :person_id, :series_id,
+                    :opp_id, :company_id, :created_by
+                )
+                RETURNING prospect_id
+                """
+            ),
+            _prospect_params(prospect),
+        ).scalar_one()
+        id_map[prospect.prospect_id] = new_id
+        prospect.prospect_id = new_id
+        prospect.stored = True
+    task_map: dict[int, int] = {}
+    for task in desk.tasks:
+        if task.prospect_id in id_map:
+            task.prospect_id = id_map[task.prospect_id]
+        if getattr(task, "stored", False):
+            conn.execute(
+                text(
+                    """
+                    UPDATE tasks SET
+                        status = :status, due_on = :due_on, draft = :draft, version_sent = :version_sent,
+                        text_sent = :text_sent, time_sent = :time_sent, sent_by = :sent_by,
+                        reason_skipped = :reason_skipped, draft_due_on = :draft_due_on,
+                        lint_fail_count = :lint_fail_count, show_template = :show_template,
+                        updated_at = now()
+                    WHERE task_id = :task_id
+                    """
+                ),
+                _task_params(task),
+            )
+            continue
+        previous = task.task_id
+        new_id = conn.execute(
+            text(
+                """
+                INSERT INTO tasks (
+                    prospect_id, step, owner, channel, due_on, status, draft, version_sent, text_sent,
+                    time_sent, sent_by, reason_skipped, draft_due_on, lint_fail_count, show_template,
+                    created_by
+                ) VALUES (
+                    :prospect_id, :step, :owner, :channel, :due_on, :status, :draft, :version_sent,
+                    :text_sent, :time_sent, :sent_by, :reason_skipped, :draft_due_on,
+                    :lint_fail_count, :show_template, :created_by
+                )
+                RETURNING task_id
+                """
+            ),
+            _task_params(task),
+        ).scalar_one()
+        if previous is not None:
+            task_map[previous] = new_id
+        task.task_id = new_id
+        task.stored = True
+    for event in desk.events:
+        if getattr(event, "stored", False):
+            continue
+        if event.prospect_id in id_map:
+            event.prospect_id = id_map[event.prospect_id]
+        if event.task_id in task_map:
+            event.task_id = task_map[event.task_id]
+        new_id = conn.execute(
+            text(
+                """
+                INSERT INTO events (prospect_id, task_id, kind, detail, actor, happened_at)
+                VALUES (:prospect_id, :task_id, :kind, :detail, :actor, :happened_at)
+                RETURNING event_id
+                """
+            ),
+            {
+                "prospect_id": event.prospect_id,
+                "task_id": event.task_id,
+                "kind": event.kind,
+                "detail": event.detail,
+                "actor": event.actor,
+                "happened_at": event.happened_at,
+            },
+        ).scalar_one()
+        event.event_id = new_id
+        event.stored = True
+
+
+def _prospect_params(prospect: Prospect) -> dict:
+    return {
+        "prospect_id": prospect.prospect_id,
+        "name": prospect.name,
+        "company": prospect.company,
+        "kind": prospect.kind or "cold",
+        "status": prospect.status or "active",
+        "known": prospect.known,
+        "together": prospect.together,
+        "trigger": prospect.trigger,
+        "study": prospect.study,
+        "email": prospect.email,
+        "linkedin_url": prospect.linkedin_url,
+        "connected_yiannis": prospect.connected_yiannis,
+        "connected_gurpreet": prospect.connected_gurpreet,
+        "lock_date": prospect.lock_date,
+        "batch": prospect.batch,
+        "business": prospect.business,
+        "sleep_until": prospect.sleep_until,
+        "closed_on": prospect.closed_on,
+        "started_on": prospect.started_on,
+        "person_id": prospect.person_id,
+        "series_id": prospect.series_id,
+        "opp_id": prospect.opp_id,
+        "company_id": prospect.company_id,
+        "created_by": "Lead Desk",
+    }
+
+
+def _task_params(task: Task) -> dict:
+    return {
+        "task_id": task.task_id,
+        "prospect_id": task.prospect_id,
+        "step": task.step,
+        "owner": task.owner,
+        "channel": task.channel,
+        "due_on": task.due_on,
+        "status": task.status,
+        "draft": task.draft,
+        "version_sent": task.version_sent,
+        "text_sent": task.text_sent,
+        "time_sent": task.time_sent,
+        "sent_by": task.sent_by,
+        "reason_skipped": task.reason_skipped,
+        "draft_due_on": task.draft_due_on,
+        "lint_fail_count": task.lint_fail_count,
+        "show_template": task.show_template,
+        "created_by": task.owner,
+    }
