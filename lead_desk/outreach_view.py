@@ -7,8 +7,10 @@ from datetime import date, timedelta
 
 import streamlit as st
 
+from lint import lint_draft
 from lead_desk.actions import apply_outreach_touch, clear_snooze, save_linkedin_draft, snooze_outreach
 from lead_desk.db import get_engine, recycle_engine
+from lead_desk.lint_badge import show_lint_badge
 from lead_desk.logic import CONTACT_STAGES, format_date, linkedin_href, london_today, stage_label
 from lead_desk.variants import (
     VARIANT_LABELS,
@@ -244,13 +246,24 @@ def _draft_height(text: str) -> int:
     return min(640, max(120, visual_rows * 24 + 12))
 
 
-def _show_variant(letter: str, body: str, assigned: str) -> None:
+def _lint_fields(body: str, business: str, key_finding: str | None = None) -> dict:
+    """Draft dict for the text on screen. word_count is left for lint to compute."""
+    fields = {"body": body or "", "business": business}
+    if key_finding and str(key_finding).strip():
+        fields["key_finding"] = str(key_finding)
+    return fields
+
+
+def _show_variant(letter: str, body: str, assigned: str, business: str, key_finding: str | None = None) -> None:
     shown = dm_display_text(body)
     name = VARIANT_LABELS.get(letter, letter)
     chip = f"{name} · Assigned" if letter == assigned else name
     st.badge(chip, color="primary" if letter == assigned else "gray")
     if letter != assigned:
         st.caption("Not assigned")
+    show_lint_badge(
+        lint_draft({"channel": "DM", **_lint_fields(shown, business, key_finding)})
+    )
     st.code(shown or "No draft yet.", language=None, wrap_lines=True, height="content")
 
 
@@ -322,9 +335,9 @@ def _ab_panel(card: dict, today: date, business: str) -> None:
         first, second = version_order(assigned)
         left, right = st.columns(2)
         with left:
-            _show_variant(first, bodies[first], assigned)
+            _show_variant(first, bodies[first], assigned, business, draft.get("finding"))
         with right:
-            _show_variant(second, bodies[second], assigned)
+            _show_variant(second, bodies[second], assigned, business, draft.get("finding"))
         if sent_key not in st.session_state:
             st.session_state[sent_key] = draft.get("draft_text_sent") or assigned_text(
                 draft.get("dm_a"), draft.get("dm_b"), selected
@@ -333,6 +346,9 @@ def _ab_panel(card: dict, today: date, business: str) -> None:
             "Text I sent",
             key=sent_key,
             height=_draft_height(st.session_state.get(sent_key) or ""),
+        )
+        show_lint_badge(
+            lint_draft({"channel": "DM", **_lint_fields(sent_text or "", business, draft.get("finding"))})
         )
         _copy_draft(sent_text or "", f"send-{card['key']}-{series_key}", "Copy selected version")
 
@@ -456,6 +472,14 @@ def _open_card(card: dict, today: date) -> None:
             key=draft_key,
             height=_draft_height(st.session_state.get(draft_key) or ""),
             label_visibility="collapsed",
+        )
+        show_lint_badge(
+            lint_draft(
+                {
+                    "channel": "connection note",
+                    **_lint_fields(draft_text or "", business, view.get("finding")),
+                }
+            )
         )
         meta = st.container(horizontal=True, vertical_alignment="center", width="content")
         with meta:

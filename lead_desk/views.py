@@ -9,8 +9,10 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from lint import lint_draft
 from lead_desk.actions import drop_entity, get_pipeline, log_contact, restore_entity, save_pipeline
 from lead_desk.db import get_engine
+from lead_desk.lint_badge import show_lint_badge
 from lead_desk.exporting import csv_bytes, everything_sheets, lead_records, xlsx_bytes, zip_csv
 from lead_desk.logic import (
     BUSINESSES,
@@ -265,9 +267,23 @@ def render_detail(lead: dict, business: str, model: dict) -> None:
                 + (f" · {window_status_label(draft.get('radar_status'))}" if draft.get("radar_status") else "")
             )
             st.caption(window)
-        st.text_input("Subject", value=draft.get("email_subject") or "", disabled=True, key=f"subj-{lead['series_id']}-{business}")
-        st.text_area("Body", value=draft.get("email_body") or "", disabled=True, height=160, key=f"body-{lead['series_id']}-{business}")
-        st.text_area("LinkedIn note", value=draft.get("linkedin_note") or "", disabled=True, height=80, key=f"li-{lead['series_id']}-{business}")
+        subject = draft.get("email_subject") or ""
+        email_body = draft.get("email_body") or ""
+        note = draft.get("linkedin_note") or ""
+        finding = (study.get("key_finding") or "").strip()
+        if subject.strip() or email_body.strip():
+            email_fields = {"channel": "email", "subject": subject, "body": email_body, "business": business}
+            if finding:
+                email_fields["key_finding"] = finding
+            show_lint_badge(lint_draft(email_fields))
+        st.text_input("Subject", value=subject, disabled=True, key=f"subj-{lead['series_id']}-{business}")
+        st.text_area("Body", value=email_body, disabled=True, height=160, key=f"body-{lead['series_id']}-{business}")
+        if note.strip():
+            note_fields = {"channel": "connection note", "body": note, "business": business}
+            if finding:
+                note_fields["key_finding"] = finding
+            show_lint_badge(lint_draft(note_fields))
+        st.text_area("LinkedIn note", value=note, disabled=True, height=80, key=f"li-{lead['series_id']}-{business}")
     else:
         st.info("No draft yet. The drafter writes the subject, body, and LinkedIn note, and the next sync imports them.")
     contact = lead["contacts"].get(business)

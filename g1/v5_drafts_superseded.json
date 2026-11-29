@@ -1,0 +1,228 @@
+{
+  "source_file": "/workspace/study-radar/weekly/2026-11-23/drafts.csv",
+  "source_sha256": "261f8b5251804c59732725d928016331560c73723ba987ff676cb0a443511ab3",
+  "source_row_count": 24,
+  "status": "superseded",
+  "marked_at": "2026-11-29",
+  "marked_why": "Lead Desk v2 G1: v5 drafts retired. Do not send. Source file was not edited. No mark written to production Neon or live radar.db.",
+  "opp_ids": [
+    "20",
+    "98",
+    "60",
+    "32",
+    "68",
+    "114",
+    "30",
+    "48",
+    "22",
+    "82",
+    "104",
+    "76",
+    "8",
+    "134",
+    "34",
+    "16",
+    "28",
+    "130",
+    "138",
+    "58",
+    "42",
+    "106",
+    "24",
+    "4"
+  ],
+  "rows": [
+    {
+      "opp_id": "20",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 191 (2026-02-25); fallback: no stored segment count (markets='Global'); contact status guess, group A"
+    },
+    {
+      "opp_id": "98",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 183 (2026-04-21); stored segment count 10 industries (95.0 per industry, floor 90); contact status guess, group B"
+    },
+    {
+      "opp_id": "60",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 32 (2026-10-15); fallback: no stored segment count (markets='US'); contact status current, group A"
+    },
+    {
+      "opp_id": "32",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 7 (2026-03-30); fallback: no stored segment count (markets='Global'); contact status guess, group B"
+    },
+    {
+      "opp_id": "68",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 71 (2026-02-20); fallback: no stored segment count (markets='US'); contact status guess, group A | DUPLICATE PERSON: send only this one (series with nearest next edition); other opps: 42"
+    },
+    {
+      "opp_id": "114",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 225 (2026-03-30); fallback: no stored segment count (markets='US'); contact status guess, group A"
+    },
+    {
+      "opp_id": "30",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 4 (2026-03-19); fallback: no stored segment count (markets='Global'); contact status guess, group B | DUPLICATE PERSON (Paul Judge): do not send; opp 34 is the one to send (nearest next edition)"
+    },
+    {
+      "opp_id": "48",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 167 (2026-03-02); stored segment count 35 economies (428.6 per economy, floor 90); contact status guess, group A | used study 167 (Women in Business 2026, Global, 35 economies in sample_note) rather than later UK press study 168, whose 15,000 is the global IBR base"
+    },
+    {
+      "opp_id": "22",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 194 (2026-04-07); fallback: no stored segment count (markets='Global'); contact status current, group A"
+    },
+    {
+      "opp_id": "82",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 142 (2026-10-01); fallback: no stored segment count (markets='US'); contact status guess, group A | DUPLICATE PERSON: send only this one (series with nearest next edition); other opps: 130"
+    },
+    {
+      "opp_id": "104",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 187 (2026-01-16); fallback: no stored segment count (markets='Global'); contact status guess, group A"
+    },
+    {
+      "opp_id": "76",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 116 (2025-01-01); stored segment count 47 countries (1028.5 per country, floor 90); contact status guess, group A | DUPLICATE PERSON: send only this one (series with nearest next edition); other opps: 16"
+    },
+    {
+      "opp_id": "8",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 81 (2026-01-22); stored segment count 27 countries (92.6 per country, floor 90); contact status guess, group A"
+    },
+    {
+      "opp_id": "134",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 265 (2026-01-29); fallback: no stored segment count (markets='Global'); contact status guess, group B | DUPLICATE PERSON (Paul Judge): do not send; opp 34 is the one to send (nearest next edition)"
+    },
+    {
+      "opp_id": "34",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 10 (2026-01-27); fallback: no stored segment count (markets='Global'); contact status guess, group B | DUPLICATE PERSON: send only this one (series with nearest next edition); other opps: 30, 134"
+    },
+    {
+      "opp_id": "16",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 92 (2026-07-13); fallback: no stored segment count (markets='UK (every region)'); contact status guess, group A | DUPLICATE PERSON (Saptarshi Mandal): do not send; opp 76 is the one to send (nearest next edition)"
+    },
+    {
+      "opp_id": "28",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 217 (2026-11-12); fallback: no stored segment count (markets='US'); contact status guess, group A"
+    },
+    {
+      "opp_id": "130",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 262 (2026-04-22); fallback: no stored segment count (markets=None); contact status guess, group A | DUPLICATE PERSON (Andrew Cosgrove): do not send; opp 82 is the one to send (nearest next edition)"
+    },
+    {
+      "opp_id": "138",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 269 (2026-04-15); fallback: no stored segment count (markets=None); contact status guess, group A"
+    },
+    {
+      "opp_id": "58",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 229 (2026-04-21); stored segment count 10 markets (160.0 per market, floor 90); contact status guess, group A"
+    },
+    {
+      "opp_id": "42",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 51 (2026-04-13); fallback: no stored segment count (markets='US'); contact status guess, group A | DUPLICATE PERSON (Fanny Stosskopf): do not send; opp 68 is the one to send (nearest next edition)"
+    },
+    {
+      "opp_id": "106",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 206 (2026-04-29); stored segment count 26 markets (173.1 per market, floor 90); contact status guess, group A"
+    },
+    {
+      "opp_id": "24",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "drafted from study 195 (2026-04-28); fallback: no stored segment count (markets='Global'); contact status guess, group B"
+    },
+    {
+      "opp_id": "4",
+      "has_email": false,
+      "has_linkedin_note": true,
+      "has_dm_a": true,
+      "has_dm_b": true,
+      "notes": "v5 generic fallback (markets=US, no segment count); study 129, n=534 exact; guess contact; cadence omitted (irregular, low confidence); lock reset by Yiannis 26 Nov"
+    }
+  ]
+}
