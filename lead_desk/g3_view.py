@@ -138,6 +138,11 @@ def render_pilot_page(desk: Desk) -> None:
     st.markdown("**By version**")
     for version, text in stats["by_version"].items():
         st.caption(f"{version}: {text}")
+    st.markdown("**By opener**")
+    if not stats["by_opener"]:
+        st.caption("decide at 40 sends (0 sent, 0 replied)")
+    for name, text in stats["by_opener"].items():
+        st.caption(f"{name}: {text}")
 
 
 def render_how_we_work() -> None:
@@ -165,7 +170,8 @@ def _open_card(desk: Desk, user_name: str, on: date, save) -> None:
         return
     prospect, task = found
     st.divider()
-    st.subheader(f"{prospect.name} · {task.step} · {task.channel}")
+    company = prospect.company or "No company"
+    st.subheader(f"{prospect.name} · {company} · {task.step} · {task.channel}")
     if desk.is_overdue(task, on):
         st.markdown(":red[Overdue]")
     note = handoff_note(desk, prospect, task)
@@ -178,14 +184,27 @@ def _open_card(desk: Desk, user_name: str, on: date, save) -> None:
     st.markdown(f"**Why:** {why_line(prospect)}")
     st.caption(f"Opener: {opener_used(prospect)}")
     st.markdown("**Study**")
-    st.write(prospect.study or "No study recorded.")
+    st.markdown(f"**Finding:** {prospect.study or 'Not recorded'}")
+    st.markdown(f"**Sample:** {prospect.sample or 'Not recorded'}")
+    st.markdown(f"**Markets:** {prospect.markets or 'Not recorded'}")
+    st.markdown(f"**Partner:** {prospect.partner or 'Not recorded'}")
+    st.markdown(f"**Cuts missing:** {prospect.cuts_missing or 'Not recorded'}")
+    if prospect.study_link:
+        st.markdown(f"**Link:** {prospect.study_link}")
+    else:
+        st.markdown("**Link:** Not recorded")
     known = st.text_input("Known", value=prospect.known or "", key=f"g3-known-{prospect.prospect_id}")
     together = st.text_input("Together", value=prospect.together or "", key=f"g3-together-{prospect.prospect_id}")
     trigger = st.text_input("Trigger", value=prospect.trigger or "", key=f"g3-trigger-{prospect.prospect_id}")
     if st.button("Save opener", key=f"g3-save-opener-{prospect.prospect_id}", width="stretch"):
-        prospect.known = known
-        prospect.together = together
-        prospect.trigger = trigger
+        desk.save_opener(
+            prospect,
+            known=known,
+            together=together,
+            trigger=trigger,
+            on=on,
+            by=founder_name_safe(user_name),
+        )
         save()
         st.rerun()
     st.markdown("**History**")
@@ -194,96 +213,165 @@ def _open_card(desk: Desk, user_name: str, on: date, save) -> None:
         st.caption("Nothing sent or received yet.")
     for event in history:
         st.caption(f"{event.actor} · {event.kind} · {event.detail}")
+    versions = _versions(desk, task)
+    version_key = f"g3-ver-{task.task_id}"
+    if version_key not in st.session_state:
+        st.session_state[version_key] = task.version_sent if task.version_sent in versions else (
+            "A" if "A" in versions else (next(iter(versions), "A"))
+        )
+    shown = st.session_state.get(version_key) or "A"
+    if shown not in versions and versions:
+        shown = next(iter(versions))
     body_key = f"g3-body-{task.task_id}"
     if body_key not in st.session_state:
-        st.session_state[body_key] = task.draft or task.text_sent or (prospect.study or "")
-    show_other = st.session_state.get(f"g3-other-{task.task_id}", False)
-    if st.button("Other version", key=f"g3-toggle-{task.task_id}", width="stretch"):
-        st.session_state[f"g3-other-{task.task_id}"] = not show_other
+        current = versions.get(shown) or {}
+        st.session_state[body_key] = current.get("body") or task.draft or task.text_sent or (prospect.study or "")
+    others = [name for name in versions if name != shown]
+    if others and st.button(f"Other version ({others[0]})", key=f"g3-toggle-{task.task_id}", width="stretch"):
+        st.session_state[version_key] = others[0]
+        st.session_state[body_key] = versions[others[0]].get("body") or ""
         st.rerun()
     draft_body = st.session_state.get(body_key) or ""
-    if show_other:
-        st.caption("Other version is the same study draft until a second version is stored.")
-    result = lint.lint_draft(
-        {
-            "channel": task.channel,
-            "body": draft_body,
-            "subject": "Study note" if task.channel == "email" else None,
-            "business": prospect.business,
-        }
-    )
-    show_lint_badge(result)
+    subject = ""
+    if shown in versions and versions[shown].get("subject"):
+        subject = versions[shown]["subject"]
+    lint_fields = {"channel": task.channel, "body": draft_body, "business": prospect.business}
+    if task.channel == "email":
+        lint_fields["subject"] = subject
+    show_lint_badge(lint.lint_draft(lint_fields))
     st.text_area("Draft", key=body_key, height=180)
     if task.owner == founder_name_safe(user_name):
         if st.button("Copy", key=f"g3-copy-{task.task_id}", width="stretch"):
             st.session_state[f"g3-copied-{task.task_id}"] = st.session_state.get(body_key) or ""
         if st.session_state.get(f"g3-copied-{task.task_id}"):
             st.code(st.session_state[f"g3-copied-{task.task_id}"], language=None)
-        if prospect.linkedin_url and task.channel != "email":
+        if task.channel != "email" and prospect.linkedin_url:
             st.link_button("Open LinkedIn", prospect.linkedin_url, width="stretch")
-        elif task.channel == "email":
-            st.link_button("Open email", _mailto(prospect.email, task.step, st.session_state.get(body_key) or ""), width="stretch")
+        elif task.channel != "email":
+            st.caption("No LinkedIn URL on this card.")
+        elif prospect.email and subject:
+            st.link_button(
+                "Open email",
+                _mailto(prospect.email, subject, st.session_state.get(body_key) or ""),
+                width="stretch",
+            )
+        elif not prospect.email:
+            st.caption("No email on this prospect.")
         else:
-            st.caption("No LinkedIn URL on this test card.")
-        if task.step == "S0" and st.button("Accepted", key=f"g3-accept-{task.task_id}", width="stretch"):
+            st.caption("No subject stored for this version.")
+        if task.step == "S0" and task.status in ("due", "waiting") and st.button(
+            "Accepted", key=f"g3-accept-{task.task_id}", width="stretch"
+        ):
             desk.accept(prospect, on=on, by=task.owner)
             save()
             st.rerun()
-        if task.status in ("due", "waiting") and st.button("Sent", key=f"g3-sent-{task.task_id}", width="stretch"):
+        if task.step != "Reply" and task.status in ("due", "waiting") and st.button(
+            "Sent", key=f"g3-sent-{task.task_id}", width="stretch"
+        ):
             desk.mark_sent(
                 prospect,
                 task.step,
                 on=on,
                 by=task.owner,
                 text=st.session_state.get(body_key) or "",
-                version="A",
+                version=shown,
             )
             save()
             st.rerun()
-        with st.expander("Reply"):
-            how = st.selectbox("How it came in", ["DM", "email"], key=f"g3-how-{task.task_id}")
-            tone = st.selectbox(
-                "Tone",
-                ["positive", "neutral", "negative", "referral"],
-                key=f"g3-tone-{task.task_id}",
-            )
-            if st.button("Save reply", key=f"g3-reply-{task.task_id}", width="stretch"):
-                desk.reply(
+        if task.step == "Reply" and task.status in ("due", "waiting"):
+            if st.button("Meeting booked", key=f"g3-meet-{task.task_id}", width="stretch"):
+                desk.choose_reply(prospect, "meeting booked", on=on, by=founder_name_safe(user_name))
+                save()
+                st.rerun()
+            not_now = st.date_input("Not now until", value=on, key=f"g3-until-{task.task_id}")
+            if st.button("Not now", key=f"g3-notnow-{task.task_id}", width="stretch"):
+                desk.choose_reply(
                     prospect,
-                    task.step,
+                    "not now",
                     on=on,
-                    by=task.owner,
-                    received_by=task.owner,
-                    how=how,
-                    tone=tone,
+                    by=founder_name_safe(user_name),
+                    sleep_until=not_now,
                 )
                 save()
                 st.rerun()
-        with st.expander("More"):
-            reason = st.text_input("Why skip", key=f"g3-why-{task.task_id}")
-            if st.button("Skip", key=f"g3-skip-{task.task_id}", width="stretch"):
-                if not reason.strip():
-                    st.warning("Say why before skipping.")
-                else:
-                    task.status = "skipped"
-                    task.reason_skipped = reason.strip()
-                    save()
-                    st.rerun()
-            if st.button("Drop", key=f"g3-drop-{task.task_id}", width="stretch"):
-                prospect.status = "dropped"
-                for item in desk.tasks_for(prospect):
-                    if item.status in ("due", "waiting"):
-                        item.status = "cancelled"
+            if st.button("Close", key=f"g3-close-{task.task_id}", width="stretch"):
+                desk.choose_reply(prospect, "close", on=on, by=founder_name_safe(user_name))
                 save()
                 st.rerun()
+        elif task.step != "Reply":
+            with st.expander("Reply"):
+                how = st.selectbox("How it came in", ["DM", "email"], key=f"g3-how-{task.task_id}")
+                tone = st.selectbox(
+                    "Tone",
+                    ["positive", "neutral", "negative", "referral"],
+                    key=f"g3-tone-{task.task_id}",
+                )
+                if st.button("Save reply", key=f"g3-reply-{task.task_id}", width="stretch"):
+                    try:
+                        desk.reply(
+                            prospect,
+                            task.step,
+                            on=on,
+                            by=founder_name_safe(user_name),
+                            received_by=task.owner,
+                            how=how,
+                            tone=tone,
+                        )
+                    except Exception as exc:
+                        from lead_desk.g2_engine import StartRefused
+
+                        if isinstance(exc, StartRefused):
+                            st.error(str(exc))
+                        else:
+                            raise
+                    else:
+                        save()
+                        st.rerun()
+        if task.step != "Reply":
+            with st.expander("More"):
+                reason = st.text_input("Why skip", key=f"g3-why-{task.task_id}")
+                if st.button("Skip", key=f"g3-skip-{task.task_id}", width="stretch"):
+                    try:
+                        desk.skip(
+                            prospect,
+                            task.step,
+                            reason=reason,
+                            on=on,
+                            by=founder_name_safe(user_name),
+                        )
+                    except Exception as exc:
+                        from lead_desk.g2_engine import StartRefused
+
+                        if isinstance(exc, StartRefused):
+                            st.warning(str(exc))
+                        else:
+                            raise
+                    else:
+                        save()
+                        st.rerun()
+                if st.button("Drop", key=f"g3-drop-{task.task_id}", width="stretch"):
+                    desk.drop(prospect, on=on, by=founder_name_safe(user_name))
+                    save()
+                    st.rerun()
+
+
+def _versions(desk: Desk, task) -> dict:
+    found = {}
+    for row in desk.drafts:
+        if row.get("task_id") != task.task_id or row.get("superseded"):
+            continue
+        found[row.get("version") or "A"] = row
+    return found
 
 
 def _row(desk, prospect, task, on, user_name, save, *, overdue: bool) -> None:
-    label = f"{prospect.name} · {task.step} · {task.channel}"
+    company = prospect.company or "No company"
+    label = f"{prospect.name} · {company} · {task.step} · {task.channel}"
     if overdue:
         st.markdown(f":red[{label}]")
     else:
         st.markdown(label)
+    st.caption(f"Opener: {opener_used(prospect)}")
     st.caption(why_line(prospect))
     note = handoff_note(desk, prospect, task)
     if note:
@@ -303,9 +391,9 @@ def founder_name_safe(user_name: str) -> str:
     return founder_name(user_name)
 
 
-def _mailto(address: str, step: str, body: str) -> str:
-    query = urlencode({"subject": step, "body": body})
-    return f"mailto:{address}?{query}" if address else f"mailto:?{query}"
+def _mailto(address: str, subject: str, body: str) -> str:
+    query = urlencode({"subject": subject, "body": body})
+    return f"mailto:{address}?{query}"
 
 
 def _phone_style() -> None:

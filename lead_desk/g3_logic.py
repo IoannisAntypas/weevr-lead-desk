@@ -177,7 +177,7 @@ def handoff_note(desk: Desk, prospect: Prospect, task: Task) -> str:
     ]
     if not sent or task.status == "done":
         return ""
-    last = max(sent, key=lambda event: event.happened_at)
+    last = max(sent, key=lambda event: (event.happened_at, event.event_id or 0))
     sent_task = next((item for item in desk.tasks_for(prospect) if item.task_id == last.task_id), None)
     if sent_task is None:
         return ""
@@ -214,20 +214,30 @@ def pilot_table(desk: Desk, batch: str = "pilot-1") -> dict:
     replies = [prospect for prospect in prospects if prospect.status in ("replied", "meeting", "closed")]
     meetings = [prospect for prospect in prospects if prospect.status == "meeting"]
 
+    def replied_ids(prospect: Prospect) -> set:
+        """The card Reply was tapped on. Other sends to that prospect are not replies."""
+        return {
+            event.task_id
+            for event in desk.events
+            if event.kind == "reply" and event.prospect_id == prospect.prospect_id and event.task_id is not None
+        }
+
     def rate(group: list[Task]) -> str:
         count = len(group)
         replied = 0
         for task in group:
             prospect = next(item for item in prospects if item.prospect_id == task.prospect_id)
-            if prospect.status in ("replied", "meeting"):
+            if task.task_id in replied_ids(prospect):
                 replied += 1
-        if count < 40:
-            return f"decide at 40 sends ({count} sent, {replied} replied)"
-        if count == 0:
-            return "decide at 40 sends (0 sent, 0 replied)"
-        return f"{round(100 * replied / count)}% ({replied} of {count})"
+        return f"decide at 40 sends ({count} sent, {replied} replied)" if count < 40 else (
+            f"{round(100 * replied / count)}% of {count} sends ({replied} replied)" if count else "decide at 40 sends (0 sent, 0 replied)"
+        )
 
     by_step = {step: rate([task for task in sent if task.step == step]) for step in COLD_STEPS}
+    by_opener: dict[str, list[Task]] = {}
+    for task in sent:
+        prospect = next(item for item in prospects if item.prospect_id == task.prospect_id)
+        by_opener.setdefault(opener_used(prospect), []).append(task)
     return {
         "batch": batch,
         "started": len([item for item in prospects if item.started_on]),
@@ -241,5 +251,5 @@ def pilot_table(desk: Desk, batch: str = "pilot-1") -> dict:
         "by_version": {
             version: rate([task for task in sent if (task.version_sent or "") == version]) for version in ("A", "B")
         },
-        "by_opener": {},
+        "by_opener": {name: rate(group) for name, group in sorted(by_opener.items())},
     }

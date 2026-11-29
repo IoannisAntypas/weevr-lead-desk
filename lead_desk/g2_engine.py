@@ -64,6 +64,11 @@ class Prospect:
     together: str = ""
     trigger: str = ""
     study: str = ""
+    sample: str = ""
+    markets: str = ""
+    partner: str = ""
+    cuts_missing: str = ""
+    study_link: str = ""
     email: str = ""
     linkedin_url: str = ""
     connected_yiannis: bool = False
@@ -131,6 +136,7 @@ class Desk:
         self.people_rows: list[dict] = []
         self.linkedin_mismatches: list[dict] = []
         self._next_id = 1
+        self._last_stamp: datetime | None = None
 
     def _id(self) -> int:
         value = self._next_id
@@ -163,22 +169,15 @@ class Desk:
         self._note_linkedin(prospect, by, on)
         prospect.status = "active"
         prospect.started_on = on
-        if prospect.kind == "warm":
-            # W1/W2 stay defined below and are not scheduled. No replacement sequence.
-            self._event(prospect, "start", by, _at(on), detail="warm; no cards")
-            return prospect
-        prospect.kind = "cold"
-        steps = COLD_STEPS
-        for step, owner, channel, offset in steps:
-            due = None if offset is None else on + timedelta(days=offset)
-            status = "waiting"
-            if step in ("S0", "W1") or (step == "S1" and offset == 0):
-                status = "due"
-            self._add_task(prospect, step, owner, channel, due, status, by)
-        if prospect.kind == "cold" and (prospect.connected_yiannis or prospect.connected_gurpreet):
+        if prospect.kind != "warm":
+            prospect.kind = "cold"
+        self._schedule_s0_s5(prospect, on, by, reset=False)
+        if prospect.connected_yiannis or prospect.connected_gurpreet:
             self._skip_s0_for_connection(prospect, on, by)
         self._resolve_days(prospect)
-        self._event(prospect, "start", by, _at(on), detail=prospect.batch)
+        self._write_study_drafts(prospect, by)
+        detail = "warm; S0-S5 from study" if prospect.kind == "warm" else prospect.batch
+        self._event(prospect, "start", by, self._stamp(), detail=detail)
         return prospect
 
     def advance(self, on: date, *, by: str = "Lead Desk") -> None:
@@ -214,6 +213,8 @@ class Desk:
         text: str | None = None,
         version: str | None = None,
     ) -> Task:
+        if step == "Reply":
+            raise StartRefused("A Reply card needs Meeting booked, Not now, or Close")
         self.advance(on, by=by)
         task = self._require(prospect, step)
         if task.status in ("skipped", "cancelled", "done"):
@@ -221,7 +222,7 @@ class Desk:
         task.text_sent = task.draft if text is None else text
         task.version_sent = version
         task.sent_by = by
-        task.time_sent = _at(on)
+        task.time_sent = self._stamp()
         task.status = "done"
         self._event(
             prospect,
@@ -261,7 +262,7 @@ class Desk:
             prospect,
             "reply",
             by,
-            _at(on),
+            self._stamp(),
             task_id=tapped.task_id,
             detail=f"{how}; {tone}; received by {received_by}",
         )
@@ -296,9 +297,40 @@ class Desk:
             kind = "not now"
             detail = sleep_until.isoformat()
         reply.status = "done"
-        reply.time_sent = _at(on)
+        reply.time_sent = self._stamp()
         reply.sent_by = by
-        self._event(prospect, kind, by, _at(on), task_id=reply.task_id, detail=detail)
+        self._event(prospect, kind, by, reply.time_sent, task_id=reply.task_id, detail=detail)
+
+    def save_opener(
+        self,
+        prospect: Prospect,
+        *,
+        known: str,
+        together: str,
+        trigger: str,
+        on: date,
+        by: str,
+    ) -> None:
+        prospect.known = known
+        prospect.together = together
+        prospect.trigger = trigger
+        self._event(prospect, "note", by, self._stamp(), detail="opener saved")
+
+    def skip(self, prospect: Prospect, step: str, *, reason: str, on: date, by: str) -> Task:
+        if not (reason or "").strip():
+            raise StartRefused("Skip needs a reason")
+        task = self._require(prospect, step)
+        task.status = "skipped"
+        task.reason_skipped = reason.strip()
+        self._event(prospect, "note", by, self._stamp(), task_id=task.task_id, detail=f"skip {step}: {task.reason_skipped}")
+        return task
+
+    def drop(self, prospect: Prospect, *, on: date, by: str) -> None:
+        prospect.status = "dropped"
+        for task in self.tasks_for(prospect):
+            if task.status in OPEN:
+                task.status = "cancelled"
+        self._event(prospect, "drop", by, self._stamp(), detail="dropped")
 
     def record_draft(
         self,
@@ -344,8 +376,9 @@ class Desk:
                 "lint_failures": list(result["lint_failures"]),
                 "rules_version": "v6.1",
                 "superseded": False,
+                "draft_id": self._id(),
                 "created_by": by,
-                "created_at": _at(on),
+                "created_at": self._stamp(),
                 "show_template": task.show_template,
             }
         )
@@ -356,7 +389,10 @@ class Desk:
         sent = [task for task in sequence if task.status == "done"]
         last = None
         if sent:
-            last_task = max(sent, key=lambda task: task.time_sent or datetime.min.replace(tzinfo=LONDON))
+            last_task = max(
+                sent,
+                key=lambda task: (task.time_sent or datetime.min.replace(tzinfo=LONDON), task.task_id or 0),
+            )
             last = {
                 "step": last_task.step,
                 "owner": last_task.owner,
@@ -395,10 +431,8 @@ class Desk:
         for other in self.prospects:
             if other.status == "active" and same_id(other.person_id, prospect.person_id):
                 raise StartRefused("already active")
-        closed_on = as_date(prospect.closed_on)
-        if prospect.status == "closed" and closed_on is not None:
-            if on - closed_on <= timedelta(days=60):
-                raise StartRefused("closed in the last 60 days")
+        if self._closed_recently(prospect, on):
+            raise StartRefused("closed in the last 60 days")
         if not self.enforce_contact_locks:
             return
         lock_date = as_date(prospect.lock_date)
@@ -464,7 +498,7 @@ class Desk:
         self._event(prospect, "skip", by, _at(on), task_id=s0.task_id, detail=ALREADY_CONNECTED_REASON)
 
     def _skip_unaccepted(self, prospect: Prospect, on: date, by: str) -> None:
-        if prospect.kind != "cold" or prospect.started_on is None:
+        if prospect.started_on is None:
             return
         if on < prospect.started_on + timedelta(days=5):
             return
@@ -486,7 +520,83 @@ class Desk:
         prospect.kind = "warm"
         prospect.sleep_until = None
         prospect.started_on = on
-        self._event(prospect, "wake", by, _at(on), detail="warm; no cards")
+        self._schedule_s0_s5(prospect, on, by, reset=True)
+        self._resolve_days(prospect)
+        self._write_study_drafts(prospect, by)
+        self._event(prospect, "wake", by, self._stamp(), detail="warm; S0-S5 from study")
+
+    def _closed_recently(self, prospect: Prospect, on: date) -> bool:
+        rows = [prospect]
+        for other in self.prospects:
+            if other is prospect:
+                continue
+            if same_id(other.person_id, prospect.person_id):
+                rows.append(other)
+        for row in rows:
+            closed_on = as_date(row.closed_on)
+            if row.status == "closed" and closed_on is not None and on - closed_on <= timedelta(days=60):
+                return True
+        return False
+
+    def _schedule_s0_s5(self, prospect: Prospect, on: date, by: str, *, reset: bool) -> None:
+        existing = {}
+        for task in self.tasks_for(prospect):
+            if task.step in ("S0", "S1", "S2", "S3", "S4", "S5") and task.step not in existing:
+                existing[task.step] = task
+        for step, owner, channel, offset in COLD_STEPS:
+            due = None if offset is None else on + timedelta(days=offset)
+            status = "due" if step == "S0" else "waiting"
+            task = existing.get(step) if reset else None
+            if task is None:
+                self._add_task(prospect, step, owner, channel, due, status, by)
+                continue
+            task.owner = owner
+            task.channel = channel
+            task.due_on = due
+            task.draft_due_on = None if due is None else due - timedelta(days=1)
+            task.status = status
+            task.accepted = False
+            task.reason_skipped = ""
+
+    def _write_study_drafts(self, prospect: Prospect, by: str) -> None:
+        study = (prospect.study or "").strip()
+        if not study:
+            return
+        for task in self.tasks_for(prospect):
+            if task.step not in ("S0", "S1", "S2", "S3", "S4", "S5"):
+                continue
+            if any(row.get("task_id") == task.task_id and (row.get("version") or "A") == "A" for row in self.drafts):
+                continue
+            task.draft = study
+            self.drafts.append(
+                {
+                    "draft_id": self._id(),
+                    "prospect_id": prospect.prospect_id,
+                    "task_id": task.task_id,
+                    "step": task.step,
+                    "version": "A",
+                    "channel": task.channel,
+                    "subject": None,
+                    "body": study,
+                    "hook_type": "study",
+                    "fear": None,
+                    "word_count": len(study.split()),
+                    "lint_pass": None,
+                    "lint_failures": [],
+                    "rules_version": "v6.1",
+                    "superseded": False,
+                    "created_by": by,
+                    "created_at": self._stamp(),
+                }
+            )
+
+    def _stamp(self) -> datetime:
+        """A real London time, later than the previous stamp in this desk."""
+        moment = datetime.now(LONDON)
+        if self._last_stamp is not None and moment <= self._last_stamp:
+            moment = self._last_stamp + timedelta(microseconds=1)
+        self._last_stamp = moment
+        return moment
 
     def _add_task(
         self,

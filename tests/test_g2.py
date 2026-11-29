@@ -134,15 +134,18 @@ def test_same_day_moves_the_later_card_forward_one_day():
     assert cards["S4"].due_on == D + timedelta(days=12)
 
 
-def test_warm_start_creates_no_cards_and_not_now_stays_without_w1_w2():
+def test_warm_start_and_not_now_use_s0_s5_from_the_study():
     desk = Desk()
-    warm = _prospect(name="G2 Warm Prospect", kind="warm")
+    warm = _prospect(name="G2 Warm Prospect", kind="warm", study="Test study only.")
     desk.start(warm, on=D, by="Yiannis")
     assert warm.status == "active"
     assert warm.kind == "warm"
-    assert desk.tasks_for(warm) == []
+    assert [task.step for task in desk.tasks_for(warm)] == ["S0", "S1", "S2", "S3", "S4", "S5"]
+    assert "W1" not in _by_step(desk, warm)
+    assert desk.task(warm, "S0").draft == "Test study only."
+    assert any(row["body"] == "Test study only." and row["version"] == "A" for row in desk.drafts)
 
-    cold = _prospect(name="G2 Sleep Prospect")
+    cold = _prospect(name="G2 Sleep Prospect", study="Test study only.")
     desk.start(cold, on=D, by="Gurpreet")
     desk.reply(cold, "S0", on=D, by="Yiannis", received_by="Yiannis", how="email", tone="neutral")
     desk.choose_reply(cold, "not now", on=D, by="Yiannis", sleep_until=D + timedelta(days=10))
@@ -150,8 +153,11 @@ def test_warm_start_creates_no_cards_and_not_now_stays_without_w1_w2():
     desk.advance(D + timedelta(days=10), by="Yiannis")
     assert cold.status == "active"
     assert cold.kind == "warm"
-    assert "W1" not in _by_step(desk, cold)
-    assert "W2" not in _by_step(desk, cold)
+    woken = _by_step(desk, cold)
+    assert "W1" not in woken and "W2" not in woken
+    assert woken["S0"].status == "due"
+    assert woken["S0"].due_on == D + timedelta(days=10)
+    assert woken["S0"].draft == "Test study only."
 
 
 def test_overdue_at_two_days_and_reminder_at_five():

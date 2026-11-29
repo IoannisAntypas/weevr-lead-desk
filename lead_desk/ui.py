@@ -279,20 +279,24 @@ def main() -> None:
             "No Study Radar data yet. On a machine that can reach Postgres, run "
             "`python -m sync.upsert path/to/radar.db` or `python scripts/seed_sample.py`."
         )
-    g2_desk = _g2_desk(engine)
+    g2_desk, g2_error = _g2_desk(engine)
     user_name = (user.get("name") or "").strip()
 
     def _save_g2() -> None:
+        if g2_desk is None:
+            return
         with engine.begin() as conn:
             save_g2_desk(conn, g2_desk)
 
-    if view == "Today":
+    if view in ("Today", "Pipeline", "Pilot") and g2_error:
+        st.error("Task cards could not be loaded. Nothing was written. " + g2_error)
+    elif view == "Today" and g2_desk is not None:
         render_today_page(g2_desk, user_name, london_today(), _save_g2)
         st.caption(preview_nudge(g2_desk, user_name, london_today()))
         st.caption("Nudge preview only. Not scheduled and not sent.")
-    elif view == "Pipeline":
+    elif view == "Pipeline" and g2_desk is not None:
         render_pipeline_page(g2_desk, user_name)
-    elif view == "Pilot":
+    elif view == "Pilot" and g2_desk is not None:
         render_pilot_page(g2_desk)
     elif view == "How we work":
         render_how_we_work()
@@ -320,10 +324,10 @@ def main() -> None:
         render_exports(model)
 
 
-def _g2_desk(engine) -> Desk:
-    """Load the six new tables. A missing table leaves Today empty."""
+def _g2_desk(engine) -> tuple[Desk | None, str | None]:
+    """Load the six new tables. A failure is shown; it is not an empty day."""
     try:
         with engine.connect() as conn:
-            return load_g2_desk(conn)
-    except Exception:
-        return Desk()
+            return load_g2_desk(conn), None
+    except Exception as exc:
+        return None, f"{type(exc).__name__}: {exc}"

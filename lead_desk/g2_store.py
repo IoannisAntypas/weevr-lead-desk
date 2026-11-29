@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from sqlalchemy import text
 
+import json
+
 from lead_desk.g2_engine import Desk, DeskEvent, Prospect, Task, as_date
 
 
@@ -38,7 +40,12 @@ def load_g2_desk(conn) -> Desk:
             known=row["known"] or "",
             together=row["together"] or "",
             trigger=row["trigger"] or "",
-            study=row["study"] or "",
+            study=_finding(row["study"]),
+            sample=_detail(row["study"], "sample"),
+            markets=_detail(row["study"], "markets"),
+            partner=_detail(row["study"], "partner"),
+            cuts_missing=_detail(row["study"], "cuts_missing"),
+            study_link=_detail(row["study"], "study_link"),
             email=row["email"] or "",
             linkedin_url=row["linkedin_url"] or "",
             connected_yiannis=bool(row["connected_yiannis"]),
@@ -86,6 +93,45 @@ def load_g2_desk(conn) -> Desk:
     for row in conn.execute(
         text(
             """
+            SELECT draft_id, prospect_id, task_id, step, version, channel, subject, body,
+                   hook_type, fear, word_count, lint_pass, lint_failures, rules_version, superseded,
+                   created_by, created_at
+            FROM drafts
+            ORDER BY draft_id
+            """
+        )
+    ).mappings():
+        failures = row["lint_failures"]
+        if isinstance(failures, str) and failures:
+            try:
+                failures = json.loads(failures)
+            except json.JSONDecodeError:
+                failures = [failures]
+        desk.drafts.append(
+            {
+                "draft_id": row["draft_id"],
+                "prospect_id": row["prospect_id"],
+                "task_id": row["task_id"],
+                "step": row["step"],
+                "version": row["version"],
+                "channel": row["channel"],
+                "subject": row["subject"],
+                "body": row["body"] or "",
+                "hook_type": row["hook_type"],
+                "fear": row["fear"],
+                "word_count": row["word_count"],
+                "lint_pass": row["lint_pass"],
+                "lint_failures": failures or [],
+                "rules_version": row["rules_version"],
+                "superseded": bool(row["superseded"]),
+                "created_by": row["created_by"],
+                "created_at": row["created_at"],
+                "stored": True,
+            }
+        )
+    for row in conn.execute(
+        text(
+            """
             SELECT event_id, prospect_id, task_id, kind, detail, actor, happened_at
             FROM events
             ORDER BY event_id
@@ -107,6 +153,11 @@ def load_g2_desk(conn) -> Desk:
             for task in desk.tasks:
                 if task.prospect_id == event.prospect_id and task.step == "S0":
                     task.accepted = True
+    used = [item.prospect_id or 0 for item in desk.prospects]
+    used += [item.task_id or 0 for item in desk.tasks]
+    used += [item.event_id or 0 for item in desk.events]
+    used += [int(item.get("draft_id") or 0) for item in desk.drafts]
+    desk._next_id = max(used or [0]) + 1
     return desk
 
 
@@ -219,6 +270,48 @@ def save_g2_desk(conn, desk: Desk) -> None:
         ).scalar_one()
         event.event_id = new_id
         event.stored = True
+    for draft in desk.drafts:
+        if draft.get("stored"):
+            continue
+        if draft.get("prospect_id") in id_map:
+            draft["prospect_id"] = id_map[draft["prospect_id"]]
+        if draft.get("task_id") in task_map:
+            draft["task_id"] = task_map[draft["task_id"]]
+        failures = draft.get("lint_failures") or []
+        new_id = conn.execute(
+            text(
+                """
+                INSERT INTO drafts (
+                    prospect_id, task_id, step, version, channel, subject, body, hook_type, fear,
+                    word_count, lint_pass, lint_failures, rules_version, superseded, created_by
+                ) VALUES (
+                    :prospect_id, :task_id, :step, :version, :channel, :subject, :body, :hook_type,
+                    :fear, :word_count, :lint_pass, :lint_failures, :rules_version, :superseded,
+                    :created_by
+                )
+                RETURNING draft_id
+                """
+            ),
+            {
+                "prospect_id": draft.get("prospect_id"),
+                "task_id": draft.get("task_id"),
+                "step": draft.get("step"),
+                "version": draft.get("version"),
+                "channel": draft.get("channel"),
+                "subject": draft.get("subject"),
+                "body": draft.get("body"),
+                "hook_type": draft.get("hook_type"),
+                "fear": draft.get("fear"),
+                "word_count": draft.get("word_count"),
+                "lint_pass": draft.get("lint_pass"),
+                "lint_failures": json.dumps(failures),
+                "rules_version": draft.get("rules_version") or "v6.1",
+                "superseded": bool(draft.get("superseded")),
+                "created_by": draft.get("created_by"),
+            },
+        ).scalar_one()
+        draft["draft_id"] = new_id
+        draft["stored"] = True
 
 
 def _prospect_params(prospect: Prospect) -> dict:
@@ -231,7 +324,7 @@ def _prospect_params(prospect: Prospect) -> dict:
         "known": prospect.known,
         "together": prospect.together,
         "trigger": prospect.trigger,
-        "study": prospect.study,
+        "study": _pack_study(prospect),
         "email": prospect.email,
         "linkedin_url": prospect.linkedin_url,
         "connected_yiannis": prospect.connected_yiannis,
@@ -248,6 +341,38 @@ def _prospect_params(prospect: Prospect) -> dict:
         "company_id": prospect.company_id,
         "created_by": "Lead Desk",
     }
+
+
+def _pack_study(prospect: Prospect) -> str:
+    extras = {
+        key: getattr(prospect, key)
+        for key in ("sample", "markets", "partner", "cuts_missing", "study_link")
+        if getattr(prospect, key)
+    }
+    if not extras:
+        return prospect.study or ""
+    return json.dumps({"v": 1, "finding": prospect.study or "", **extras})
+
+
+def _finding(stored: str | None) -> str:
+    data = _unpack(stored)
+    return data.get("finding") or ""
+
+
+def _detail(stored: str | None, key: str) -> str:
+    return _unpack(stored).get(key) or ""
+
+
+def _unpack(stored: str | None) -> dict:
+    text = stored or ""
+    if text.startswith('{"v":'):
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            return {"finding": text}
+        if isinstance(data, dict) and data.get("v") == 1:
+            return data
+    return {"finding": text}
 
 
 def _task_params(task: Task) -> dict:
