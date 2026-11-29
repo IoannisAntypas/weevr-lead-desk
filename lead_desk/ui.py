@@ -213,7 +213,7 @@ def main() -> None:
             key="main_nav",
             required=False,
             format_func=lambda name: {
-                "Today": "Today",
+                "Today": "Contact now",
                 "Pipeline": "Pipeline",
                 "Pilot": "Pilot",
             }[name],
