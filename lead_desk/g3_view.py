@@ -46,33 +46,71 @@ def clear_open_card(state: dict) -> None:
     state["g3_open"] = None
 
 
+def _task_ident(task) -> int:
+    if task.task_id is not None:
+        return task.task_id
+    return id(task)
+
+
+def visible_panels(panels: dict) -> dict:
+    """Each task is drawn in one section. Replies win over Coming up."""
+    seen: set[int] = set()
+
+    def take(rows):
+        kept = []
+        for prospect, task in rows:
+            ident = _task_ident(task)
+            if ident in seen:
+                continue
+            seen.add(ident)
+            kept.append((prospect, task))
+        return kept
+
+    do_now = take(panels["do_now"])
+    do_today = take(panels["do_today"])
+    reply_rows = take(panels["replies"])
+    coming = take(panels["coming_up"])
+    waiting = take(panels["waiting"])
+    return {
+        "do_now": do_now,
+        "do_today": do_today,
+        "coming_up": coming,
+        "replies": reply_rows,
+        "waiting": waiting,
+    }
+
+
+def _wkey(section: str, prospect, task, part: str) -> str:
+    return f"g3-{section}-p{prospect.prospect_id}-t{task.task_id}-{part}"
+
+
 def render_today_page(desk: Desk, user_name: str, on: date, save, study_index=None, prepared=None) -> None:
     _phone_style()
     if st.button("How we work", key="g3-how-link", width="stretch"):
         st.session_state.pending_nav = "How we work"
         st.rerun()
-    panels = contact_panels(desk, user_name, on)
+    panels = visible_panels(contact_panels(desk, user_name, on))
     other = other_founder(user_name) or "the other founder"
     with _panel(f"Do now ({len(panels['do_now'])})"):
         if not panels["do_now"]:
             st.caption("Nothing overdue.")
         for prospect, task in panels["do_now"]:
-            _row(desk, prospect, task, on, user_name, save, study_index, prepared, overdue=True)
+            _row(desk, prospect, task, on, user_name, save, study_index, prepared, "now", overdue=True)
     with _panel(f"Do today ({len(panels['do_today'])})"):
         if not panels["do_today"]:
             st.caption("Nothing due.")
         for prospect, task in panels["do_today"]:
-            _row(desk, prospect, task, on, user_name, save, study_index, prepared, overdue=False)
+            _row(desk, prospect, task, on, user_name, save, study_index, prepared, "today", overdue=False)
     with _panel(f"Coming up this week ({len(panels['coming_up'])})"):
         if not panels["coming_up"]:
             st.caption("Nothing in the next 7 days.")
         for prospect, task in panels["coming_up"]:
-            _coming_row(desk, prospect, task, on, user_name, save, study_index, prepared)
+            _coming_row(desk, prospect, task, on, user_name, save, study_index, prepared, "week")
     with _panel(f"Replies ({len(panels['replies'])})"):
         if not panels["replies"]:
             st.caption(REPLIES_EMPTY)
         for prospect, task in panels["replies"]:
-            _row(desk, prospect, task, on, user_name, save, study_index, prepared, overdue=False)
+            _row(desk, prospect, task, on, user_name, save, study_index, prepared, "replies", overdue=False)
     with _panel(f"Waiting on {other} ({len(panels['waiting'])})"):
         if not panels["waiting"]:
             st.caption("Nothing waiting.")
@@ -171,7 +209,7 @@ def _waiting_row(prospect, task) -> None:
     st.caption(f"{task.step} · {task.channel} · Due {due}")
 
 
-def _coming_row(desk, prospect, task, on, user_name, save, study_index, prepared) -> None:
+def _coming_row(desk, prospect, task, on, user_name, save, study_index, prepared, section) -> None:
     company = prospect.company or "No company"
     due = format_due(task.due_on) if task.due_on else "no date"
     st.markdown(f"**{prospect.name}** · {company}")
@@ -179,12 +217,15 @@ def _coming_row(desk, prospect, task, on, user_name, save, study_index, prepared
     note = handoff_note(desk, prospect, task)
     if note:
         st.info(note)
-    _open_or_card(desk, prospect, task, on, user_name, save, study_index, prepared, key=f"g3-up-{task.task_id}")
+    _open_or_card(desk, prospect, task, on, user_name, save, study_index, prepared, section)
 
 
-def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save, study_index=None, prepared=None) -> None:
+def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save, study_index=None, prepared=None, section: str = "card") -> None:
+    def key(part: str) -> str:
+        return _wkey(section, prospect, task, part)
+
     st.divider()
-    if st.button("Close", key=f"g3-back-{task.task_id}", width="stretch"):
+    if st.button("Close", key=key("back"), width="stretch"):
         clear_open_card(st.session_state)
         st.rerun()
     company = prospect.company or "No company"
@@ -203,7 +244,7 @@ def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save, stu
     facts = _facts(prospect, study_index)
     st.markdown(f"**Why:** {_why(facts)}")
     st.caption("Opener: study")
-    render_study_panel(facts)
+    render_study_panel(facts, key("report"))
     st.markdown("**History**")
     history = [event for event in desk.events if event.prospect_id == prospect.prospect_id and event.kind in ("sent", "reply", "accept")]
     if not history:
@@ -217,7 +258,7 @@ def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save, stu
     versions, fallback = card_versions(desk, task, live)
     if fallback:
         st.caption("No prepared draft yet")
-    version_key = f"g3-ver-{task.task_id}"
+    version_key = key("ver")
     if version_key not in st.session_state:
         st.session_state[version_key] = task.version_sent if task.version_sent in versions else (
             "A" if "A" in versions else (next(iter(versions), "A"))
@@ -225,7 +266,7 @@ def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save, stu
     shown = st.session_state.get(version_key) or "A"
     if shown not in versions and versions:
         shown = next(iter(versions))
-    body_key = f"g3-body-{task.task_id}"
+    body_key = key("body")
     if body_key not in st.session_state:
         current = versions.get(shown) or {}
         if fallback and task.step == "S0":
@@ -233,7 +274,7 @@ def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save, stu
         else:
             st.session_state[body_key] = current.get("body") if current else (task.draft or task.text_sent or "")
     others = [name for name in versions if name != shown]
-    if others and st.button(f"Other version ({others[0]})", key=f"g3-toggle-{task.task_id}", width="stretch"):
+    if others and st.button(f"Other version ({others[0]})", key=key("toggle"), width="stretch"):
         st.session_state[version_key] = others[0]
         st.session_state[body_key] = versions[others[0]].get("body") or ""
         st.rerun()
@@ -247,32 +288,32 @@ def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save, stu
     show_lint_badge(lint.lint_draft(lint_fields))
     st.text_area("Draft", key=body_key, height=180)
     if task.owner == founder_name_safe(user_name):
-        if st.button("Copy", key=f"g3-copy-{task.task_id}", width="stretch"):
-            st.session_state[f"g3-copied-{task.task_id}"] = st.session_state.get(body_key) or ""
-        if st.session_state.get(f"g3-copied-{task.task_id}"):
-            st.code(st.session_state[f"g3-copied-{task.task_id}"], language=None)
+        if st.button("Copy", key=key("copy"), width="stretch"):
+            st.session_state[key("copied")] = st.session_state.get(body_key) or ""
+        if st.session_state.get(key("copied")):
+            st.code(st.session_state[key("copied")], language=None)
         if task.channel != "email" and prospect.linkedin_url:
-            st.link_button("Open LinkedIn", prospect.linkedin_url, width="stretch")
+            st.link_button("Open LinkedIn", prospect.linkedin_url, key=key("linkedin"))
         elif task.channel != "email":
             st.caption("No LinkedIn URL on this card.")
         elif prospect.email and subject:
             st.link_button(
                 "Open email",
                 _mailto(prospect.email, subject, st.session_state.get(body_key) or ""),
-                width="stretch",
+                key=key("email"),
             )
         elif not prospect.email:
             st.caption("No email on this prospect.")
         else:
             st.caption("No subject stored for this version.")
         if task.step == "S0" and task.status in ("due", "waiting") and st.button(
-            "Accepted", key=f"g3-accept-{task.task_id}", width="stretch"
+            "Accepted", key=key("accept"), width="stretch"
         ):
             desk.accept(prospect, on=on, by=task.owner)
             save()
             st.rerun()
         if task.step != "Reply" and task.status in ("due", "waiting") and st.button(
-            "Sent", key=f"g3-sent-{task.task_id}", width="stretch"
+            "Sent", key=key("sent"), width="stretch"
         ):
             desk.mark_sent(
                 prospect,
@@ -285,12 +326,12 @@ def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save, stu
             save()
             st.rerun()
         if task.step == "Reply" and task.status in ("due", "waiting"):
-            if st.button("Meeting booked", key=f"g3-meet-{task.task_id}", width="stretch"):
+            if st.button("Meeting booked", key=key("meet"), width="stretch"):
                 desk.choose_reply(prospect, "meeting booked", on=on, by=founder_name_safe(user_name))
                 save()
                 st.rerun()
-            not_now = st.date_input("Not now until", value=on, key=f"g3-until-{task.task_id}")
-            if st.button("Not now", key=f"g3-notnow-{task.task_id}", width="stretch"):
+            not_now = st.date_input("Not now until", value=on, key=key("until"))
+            if st.button("Not now", key=key("notnow"), width="stretch"):
                 desk.choose_reply(
                     prospect,
                     "not now",
@@ -300,20 +341,20 @@ def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save, stu
                 )
                 save()
                 st.rerun()
-            if st.button("Close", key=f"g3-close-{task.task_id}", width="stretch"):
+            if st.button("Close", key=key("end"), width="stretch"):
                 desk.choose_reply(prospect, "close", on=on, by=founder_name_safe(user_name))
                 save()
                 st.rerun()
         elif task.step != "Reply":
             with st.expander("Reply"):
                 st.caption(REPLY_HINT)
-                how = st.selectbox("How it came in", ["DM", "email"], key=f"g3-how-{task.task_id}")
+                how = st.selectbox("How it came in", ["DM", "email"], key=key("how"))
                 tone = st.selectbox(
                     "Tone",
                     ["positive", "neutral", "negative", "referral"],
-                    key=f"g3-tone-{task.task_id}",
+                    key=key("tone"),
                 )
-                if st.button("Save reply", key=f"g3-reply-{task.task_id}", width="stretch"):
+                if st.button("Save reply", key=key("reply"), width="stretch"):
                     try:
                         desk.reply(
                             prospect,
@@ -336,8 +377,8 @@ def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save, stu
                         st.rerun()
         if task.step != "Reply":
             with st.expander("More"):
-                reason = st.text_input("Why skip", key=f"g3-why-{task.task_id}")
-                if st.button("Skip", key=f"g3-skip-{task.task_id}", width="stretch"):
+                reason = st.text_input("Why skip", key=key("why"))
+                if st.button("Skip", key=key("skip"), width="stretch"):
                     try:
                         desk.skip(
                             prospect,
@@ -356,7 +397,7 @@ def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save, stu
                     else:
                         save()
                         st.rerun()
-                if st.button("Drop", key=f"g3-drop-{task.task_id}", width="stretch"):
+                if st.button("Drop", key=key("drop"), width="stretch"):
                     desk.drop(prospect, on=on, by=founder_name_safe(user_name))
                     save()
                     st.rerun()
@@ -371,7 +412,7 @@ def _versions(desk: Desk, task) -> dict:
     return found
 
 
-def _row(desk, prospect, task, on, user_name, save, study_index, prepared, *, overdue: bool) -> None:
+def _row(desk, prospect, task, on, user_name, save, study_index, prepared, section, *, overdue: bool) -> None:
     company = prospect.company or "No company"
     due = format_due(task.due_on) if task.due_on else "no date"
     prefix = "Do now · " if overdue else ""
@@ -383,13 +424,13 @@ def _row(desk, prospect, task, on, user_name, save, study_index, prepared, *, ov
     note = handoff_note(desk, prospect, task)
     if note:
         st.info(note)
-    _open_or_card(desk, prospect, task, on, user_name, save, study_index, prepared, key=f"g3-open-{task.task_id}")
+    _open_or_card(desk, prospect, task, on, user_name, save, study_index, prepared, section)
 
 
-def _open_or_card(desk, prospect, task, on, user_name, save, study_index, prepared, *, key: str) -> None:
+def _open_or_card(desk, prospect, task, on, user_name, save, study_index, prepared, section) -> None:
     if st.session_state.get("g3_open") == task.task_id:
-        _render_card(desk, prospect, task, user_name, on, save, study_index, prepared)
-    elif st.button("Open card", key=key, width="stretch"):
+        _render_card(desk, prospect, task, user_name, on, save, study_index, prepared, section)
+    elif st.button("Open card", key=_wkey(section, prospect, task, "open"), width="stretch"):
         st.session_state.g3_open = task.task_id
         st.rerun()
 
@@ -406,7 +447,7 @@ def _why(facts) -> str:
     return why_from_study(facts)
 
 
-def render_study_panel(facts: dict) -> None:
+def render_study_panel(facts: dict, key_prefix: str = "study") -> None:
     st.markdown("**Study**")
     st.markdown(f"**Name:** {facts['name']}")
     st.markdown(f"**Published:** {facts['published']}")
@@ -419,7 +460,7 @@ def render_study_panel(facts: dict) -> None:
     st.markdown(f"**Cuts missing:** {facts['cuts_missing']}")
     st.markdown(f"**Fieldwork:** {facts['fieldwork']}")
     if facts.get("url"):
-        st.link_button("View report", facts["url"])
+        st.link_button("View report", facts["url"], key=f"{key_prefix}-report")
     else:
         st.markdown("**View report:** Re-check requested")
 
