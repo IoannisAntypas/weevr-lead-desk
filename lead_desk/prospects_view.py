@@ -45,7 +45,7 @@ def render_timing_tags(today: date | None = None) -> None:
     st.markdown(timing_tags_text(today))
 
 
-def render_prospects(rows: list[dict], desk: Desk | None, user_name: str, on: date) -> None:
+def render_prospects(rows: list[dict], desk: Desk | None, user_name: str, on: date, study_index=None) -> None:
     notice = st.session_state.pop("added_notice", None)
     if notice:
         st.success(notice)
@@ -84,7 +84,7 @@ def render_prospects(rows: list[dict], desk: Desk | None, user_name: str, on: da
         st.caption("No one to add.")
         return
     for row in shown:
-        _prospect_row(row, desk, user_name, on)
+        _prospect_row(row, desk, user_name, on, study_index)
 
 
 def render_hidden_archive(user_name: str, desk: Desk | None = None) -> None:
@@ -112,7 +112,7 @@ def render_hidden_archive(user_name: str, desk: Desk | None = None) -> None:
     render_lapsed_series(user_name, desk)
 
 
-def _prospect_row(row: dict, desk: Desk | None, user_name: str, on: date) -> None:
+def _prospect_row(row: dict, desk: Desk | None, user_name: str, on: date, study_index=None) -> None:
     key = row.get("person_key") or row.get("name")
     title = row.get("title") or ""
     label = f"{row.get('name') or 'Unnamed'} · {row.get('company') or 'No company'}"
@@ -123,15 +123,32 @@ def _prospect_row(row: dict, desk: Desk | None, user_name: str, on: date) -> Non
         f"{row.get('role') or ''} · {row.get('series') or 'No series'} · {row.get('next_study') or ''}"
         f" · Last study {row.get('last_study') or 'not recorded'}"
     )
-    add, hide = st.columns(2)
+    add, inspect, hide = st.columns(3)
     with add:
         if st.button("Add to Contact now", key=f"add-{key}", width="stretch", disabled=desk is None):
             _add(row, desk, user_name, on)
+    with inspect:
+        if st.button("Inspect", key=f"inspect-{key}", width="stretch"):
+            st.session_state.inspect_key = key
+            st.rerun()
     with hide:
         if st.button("Hide", key=f"hide-{key}", width="stretch"):
             with get_engine().begin() as conn:
                 hide_person(conn, row, founder_name_safe(user_name))
             st.rerun()
+    if st.session_state.get("inspect_key") == key:
+        _inspect(row, study_index)
+
+
+def _inspect(row: dict, study_index) -> None:
+    """Read-only. Does not start the person."""
+    from lead_desk.g3_view import render_study_panel
+    from lead_desk.study_panel import facts_for_series
+
+    render_study_panel(facts_for_series(study_index, row.get("series_id")))
+    if st.button("Close", key=f"inspect-close-{row.get('person_key')}", width="stretch"):
+        st.session_state.inspect_key = None
+        st.rerun()
 
 
 def _add(row: dict, desk: Desk, user_name: str, on: date) -> None:

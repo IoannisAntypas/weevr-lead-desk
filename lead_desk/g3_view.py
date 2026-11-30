@@ -10,6 +10,7 @@ import streamlit as st
 
 from lead_desk.g2_engine import Desk
 from lead_desk.g3_logic import (
+    contact_panels,
     PIPELINE_COLUMNS,
     coming_up,
     counts,
@@ -37,51 +38,46 @@ def how_we_work_text() -> str:
     return HOW_WE_WORK.read_text(encoding="utf-8")
 
 
-def render_today_page(desk: Desk, user_name: str, on: date, save) -> None:
+REPLIES_EMPTY = "Replies show up here when you tap Reply on a card and save it."
+REPLY_HINT = "Saving a reply puts a card in Replies."
+
+
+def clear_open_card(state: dict) -> None:
+    state["g3_open"] = None
+
+
+def render_today_page(desk: Desk, user_name: str, on: date, save, study_index=None, prepared=None) -> None:
     _phone_style()
     if st.button("How we work", key="g3-how-link", width="stretch"):
         st.session_state.pending_nav = "How we work"
         st.rerun()
-    found = counts(desk, user_name, on)
+    panels = contact_panels(desk, user_name, on)
     other = other_founder(user_name) or "the other founder"
-    one, two, three, four = st.columns(4)
-    one.metric("Due", found["due"])
-    two.metric("Overdue", found["overdue"])
-    three.metric("Replies", found["replies"])
-    four.metric(f"Waiting on {other}", found["waiting"])
-    st.subheader("Do today")
-    today = do_today(desk, user_name, on)
-    if not today:
-        st.caption("Nothing due.")
-    for prospect, task in today:
-        _row(desk, prospect, task, on, user_name, save, overdue=desk.is_overdue(task, on))
-    st.subheader("Replies")
-    mine = replies(desk, user_name)
-    if not mine:
-        st.caption("No reply cards.")
-    for prospect, task in mine:
-        _row(desk, prospect, task, on, user_name, save, overdue=False)
-    st.subheader(f"Waiting on {other}")
-    theirs = waiting_on(desk, user_name, on)
-    if not theirs:
-        st.caption("Nothing waiting.")
-    for prospect, task in theirs:
-        _row(desk, prospect, task, on, user_name, save, overdue=desk.is_overdue(task, on))
-    with st.expander("Coming up", expanded=False):
-        upcoming = coming_up(desk, user_name, on)
-        if not upcoming:
+    with _panel(f"Do now ({len(panels['do_now'])})"):
+        if not panels["do_now"]:
+            st.caption("Nothing overdue.")
+        for prospect, task in panels["do_now"]:
+            _row(desk, prospect, task, on, user_name, save, study_index, prepared, overdue=True)
+    with _panel(f"Do today ({len(panels['do_today'])})"):
+        if not panels["do_today"]:
+            st.caption("Nothing due.")
+        for prospect, task in panels["do_today"]:
+            _row(desk, prospect, task, on, user_name, save, study_index, prepared, overdue=False)
+    with _panel(f"Coming up this week ({len(panels['coming_up'])})"):
+        if not panels["coming_up"]:
             st.caption("Nothing in the next 7 days.")
-        for prospect, task in upcoming:
-            note = handoff_note(desk, prospect, task)
-            label = f"{prospect.name} · {task.step} · {task.channel} · {format_due(task.due_on)}"
-            st.markdown(label)
-            if note:
-                st.info(note)
-            if st.session_state.get("g3_open") == task.task_id:
-                _render_card(desk, prospect, task, user_name, on, save)
-            elif st.button("Open", key=f"g3-up-{task.task_id}", width="stretch"):
-                st.session_state.g3_open = task.task_id
-                st.rerun()
+        for prospect, task in panels["coming_up"]:
+            _coming_row(desk, prospect, task, on, user_name, save, study_index, prepared)
+    with _panel(f"Replies ({len(panels['replies'])})"):
+        if not panels["replies"]:
+            st.caption(REPLIES_EMPTY)
+        for prospect, task in panels["replies"]:
+            _row(desk, prospect, task, on, user_name, save, study_index, prepared, overdue=False)
+    with _panel(f"Waiting on {other} ({len(panels['waiting'])})"):
+        if not panels["waiting"]:
+            st.caption("Nothing waiting.")
+        for prospect, task in panels["waiting"]:
+            _waiting_row(prospect, task)
 
 
 def render_pipeline_page(desk: Desk, user_name: str) -> None:
@@ -162,8 +158,35 @@ def render_sunday_page(candidates: list[dict] | None = None) -> None:
     st.text(sunday_summary(candidates or []))
 
 
-def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save) -> None:
+def _panel(title: str):
+    box = st.container(border=True)
+    box.subheader(title)
+    return box
+
+
+def _waiting_row(prospect, task) -> None:
+    company = prospect.company or "No company"
+    due = format_due(task.due_on) if task.due_on else "no date"
+    st.markdown(f"**{prospect.name}** · {company}")
+    st.caption(f"{task.step} · {task.channel} · Due {due}")
+
+
+def _coming_row(desk, prospect, task, on, user_name, save, study_index, prepared) -> None:
+    company = prospect.company or "No company"
+    due = format_due(task.due_on) if task.due_on else "no date"
+    st.markdown(f"**{prospect.name}** · {company}")
+    st.caption(f"{task.step} · {task.channel} · Due {due}")
+    note = handoff_note(desk, prospect, task)
+    if note:
+        st.info(note)
+    _open_or_card(desk, prospect, task, on, user_name, save, study_index, prepared, key=f"g3-up-{task.task_id}")
+
+
+def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save, study_index=None, prepared=None) -> None:
     st.divider()
+    if st.button("Close", key=f"g3-back-{task.task_id}", width="stretch"):
+        clear_open_card(st.session_state)
+        st.rerun()
     company = prospect.company or "No company"
     st.subheader(f"{prospect.name} · {company} · {task.step} · {task.channel}")
     if task.due_on:
@@ -177,39 +200,23 @@ def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save) -> 
     if strip:
         st.caption(strip)
     st.caption(line)
-    st.markdown(f"**Why:** {why_line(prospect)}")
-    st.caption(f"Opener: {opener_used(prospect)}")
-    st.markdown("**Study**")
-    st.markdown(f"**Finding:** {prospect.study or 'Not recorded'}")
-    st.markdown(f"**Sample:** {prospect.sample or 'Not recorded'}")
-    st.markdown(f"**Markets:** {prospect.markets or 'Not recorded'}")
-    st.markdown(f"**Partner:** {prospect.partner or 'Not recorded'}")
-    st.markdown(f"**Cuts missing:** {prospect.cuts_missing or 'Not recorded'}")
-    if prospect.study_link:
-        st.markdown(f"**Link:** {prospect.study_link}")
-    else:
-        st.markdown("**Link:** Not recorded")
-    known = st.text_input("Known", value=prospect.known or "", key=f"g3-known-{prospect.prospect_id}")
-    together = st.text_input("Together", value=prospect.together or "", key=f"g3-together-{prospect.prospect_id}")
-    trigger = st.text_input("Trigger", value=prospect.trigger or "", key=f"g3-trigger-{prospect.prospect_id}")
-    if st.button("Save opener", key=f"g3-save-opener-{prospect.prospect_id}", width="stretch"):
-        desk.save_opener(
-            prospect,
-            known=known,
-            together=together,
-            trigger=trigger,
-            on=on,
-            by=founder_name_safe(user_name),
-        )
-        save()
-        st.rerun()
+    facts = _facts(prospect, study_index)
+    st.markdown(f"**Why:** {_why(facts)}")
+    st.caption("Opener: study")
+    render_study_panel(facts)
     st.markdown("**History**")
     history = [event for event in desk.events if event.prospect_id == prospect.prospect_id and event.kind in ("sent", "reply", "accept")]
     if not history:
         st.caption("Nothing sent or received yet.")
     for event in history:
         st.caption(f"{event.actor} · {event.kind} · {event.detail}")
-    versions = _versions(desk, task)
+    from lead_desk.people_list import person_key_text
+    from lead_desk.prepared import card_versions
+
+    live = (prepared or {}).get(person_key_text(prospect.name, prospect.company_id), [])
+    versions, fallback = card_versions(desk, task, live)
+    if fallback:
+        st.caption("No prepared draft yet")
     version_key = f"g3-ver-{task.task_id}"
     if version_key not in st.session_state:
         st.session_state[version_key] = task.version_sent if task.version_sent in versions else (
@@ -221,7 +228,10 @@ def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save) -> 
     body_key = f"g3-body-{task.task_id}"
     if body_key not in st.session_state:
         current = versions.get(shown) or {}
-        st.session_state[body_key] = current.get("body") or task.draft or task.text_sent or (prospect.study or "")
+        if fallback and task.step == "S0":
+            st.session_state[body_key] = ""
+        else:
+            st.session_state[body_key] = current.get("body") if current else (task.draft or task.text_sent or "")
     others = [name for name in versions if name != shown]
     if others and st.button(f"Other version ({others[0]})", key=f"g3-toggle-{task.task_id}", width="stretch"):
         st.session_state[version_key] = others[0]
@@ -296,6 +306,7 @@ def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save) -> 
                 st.rerun()
         elif task.step != "Reply":
             with st.expander("Reply"):
+                st.caption(REPLY_HINT)
                 how = st.selectbox("How it came in", ["DM", "email"], key=f"g3-how-{task.task_id}")
                 tone = st.selectbox(
                     "Tone",
@@ -360,29 +371,57 @@ def _versions(desk: Desk, task) -> dict:
     return found
 
 
-def _row(desk, prospect, task, on, user_name, save, *, overdue: bool) -> None:
+def _row(desk, prospect, task, on, user_name, save, study_index, prepared, *, overdue: bool) -> None:
     company = prospect.company or "No company"
-    label = f"{prospect.name} · {company} · {task.step} · {task.channel}"
-    if overdue:
-        st.markdown(f":red[Do now · {label}]")
-    else:
-        st.markdown(label)
-    if task.due_on:
-        st.caption(f"Due {format_due(task.due_on)}")
-    st.caption(f"Opener: {opener_used(prospect)}")
-    st.caption(why_line(prospect))
+    due = format_due(task.due_on) if task.due_on else "no date"
+    prefix = "Do now · " if overdue else ""
+    st.markdown(f"**{prefix}{prospect.name}** · {company}")
+    st.caption(f"{task.step} · {task.channel} · Due {due}")
+    facts = _facts(prospect, study_index)
+    st.caption(f"Why: {_why(facts)}")
+    st.caption("Opener: study")
     note = handoff_note(desk, prospect, task)
     if note:
         st.info(note)
-    strip, line = progress_line(desk, prospect)
-    if strip:
-        st.caption(strip)
-    st.caption(line)
+    _open_or_card(desk, prospect, task, on, user_name, save, study_index, prepared, key=f"g3-open-{task.task_id}")
+
+
+def _open_or_card(desk, prospect, task, on, user_name, save, study_index, prepared, *, key: str) -> None:
     if st.session_state.get("g3_open") == task.task_id:
-        _render_card(desk, prospect, task, user_name, on, save)
-    elif st.button("Open card", key=f"g3-open-{task.task_id}", width="stretch"):
+        _render_card(desk, prospect, task, user_name, on, save, study_index, prepared)
+    elif st.button("Open card", key=key, width="stretch"):
         st.session_state.g3_open = task.task_id
         st.rerun()
+
+
+def _facts(prospect, study_index):
+    from lead_desk.study_panel import facts_for_series
+
+    return facts_for_series(study_index, prospect.series_id)
+
+
+def _why(facts) -> str:
+    from lead_desk.study_panel import why_from_study
+
+    return why_from_study(facts)
+
+
+def render_study_panel(facts: dict) -> None:
+    st.markdown("**Study**")
+    st.markdown(f"**Name:** {facts['name']}")
+    st.markdown(f"**Published:** {facts['published']}")
+    st.markdown(f"**Finding:** {facts['finding']}")
+    st.markdown(f"**Sample:** {facts['sample']}")
+    st.markdown(f"**Respondent type:** {facts['respondent_type']}")
+    st.markdown(f"**Markets:** {facts['markets']}")
+    st.markdown(f"**Partner:** {facts['partner']}")
+    st.markdown(f"**Cuts shown:** {facts['cuts_shown']}")
+    st.markdown(f"**Cuts missing:** {facts['cuts_missing']}")
+    st.markdown(f"**Fieldwork:** {facts['fieldwork']}")
+    if facts.get("url"):
+        st.link_button("View report", facts["url"])
+    else:
+        st.markdown("**View report:** Re-check requested")
 
 
 def founder_name_safe(user_name: str) -> str:
