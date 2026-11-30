@@ -103,6 +103,22 @@ TABLES = [
         "known": [],
     },
     {
+        "key": "person_location",
+        "table": "person_location",
+        "staging": "staging_person_location",
+        "pk": "person_id",
+        "cols": [
+            ("person_id", "bigint"),
+            ("location_bucket", "text"),
+            ("country", "text"),
+            ("location_text", "text"),
+            ("source_url", "text"),
+            ("evidence", "text"),
+            ("checked_at", "timestamptz"),
+        ],
+        "known": [],
+    },
+    {
         "key": "opportunities",
         "table": "opportunities",
         "staging": "staging_opportunities",

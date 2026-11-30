@@ -14,6 +14,7 @@ from lead_desk.actions import drop_entity, get_pipeline, log_contact, restore_en
 from lead_desk.db import get_engine
 from lead_desk.lint_badge import show_lint_badge
 from lead_desk.exporting import csv_bytes, everything_sheets, lead_records, xlsx_bytes, zip_csv
+from lead_desk.location import LOCATION_OPTIONS, join_locations, lead_buckets, location_label, matches_any_bucket
 from lead_desk.logic import (
     BUSINESSES,
     GROUP_LABELS,
@@ -183,13 +184,20 @@ def _mark(series_id: int, business: str, stage: str, contact: dict | None) -> No
     _clear_editor(series_id, business)
 
 
-def _contact_line(person: dict | None) -> str:
+def _contact_line(person: dict | None, *, with_location: bool = True) -> str:
     if not person:
         return "No working-level contact yet"
     title = person.get("title") or ""
     group = group_label(person.get("contact_group"))
     moved = " · moved" if (person.get("status") or "").strip().casefold() == "moved" else ""
-    return f"{person['name']}" + (f" · {title}" if title else "") + (f" · {group}" if group else "") + moved
+    place = location_label(person.get("location")) if with_location else ""
+    return (
+        f"{person['name']}"
+        + (f" · {title}" if title else "")
+        + (f" · {group}" if group else "")
+        + moved
+        + (f" · {place}" if place else "")
+    )
 
 
 def _person_markdown(person: dict) -> str:
@@ -198,9 +206,11 @@ def _person_markdown(person: dict) -> str:
     moved = " · moved" if (person.get("status") or "").strip().casefold() == "moved" else ""
     label = person["name"] + (f" ({title})" if title else "") + author + moved
     href = linkedin_href(person.get("linkedin_url"))
-    if href:
-        return f"[{label}]({href})"
-    return label
+    text = f"[{label}]({href})" if href else label
+    place = location_label(person.get("location"))
+    if place:
+        text = f"{text} · {place}"
+    return text
 
 
 def render_detail(lead: dict, business: str, model: dict) -> None:
@@ -470,7 +480,7 @@ def _filter_widgets(model: dict) -> dict:
         all_cols = st.toggle("Show all columns", key="all_cols")
     hidden = sum(
         1
-        for key in ("firm", "tier", "practice", "region", "status")
+        for key in ("firm", "tier", "practice", "region", "status", "research_location")
         if st.session_state.get(key, "All") not in ("All", None)
     )
     with st.expander(f"Filters ({hidden})" if hidden else "Filters"):
@@ -483,13 +493,18 @@ def _filter_widgets(model: dict) -> dict:
             practice = st.selectbox("Practice", practices, key="practice")
         with c4:
             region = st.selectbox("Region", regions, key="region")
-        status = st.selectbox("Status", statuses, key="status")
+        status_col, location_col = st.columns(2)
+        with status_col:
+            status = st.selectbox("Status", statuses, key="status")
+        with location_col:
+            location = st.selectbox("Location", list(LOCATION_OPTIONS), key="research_location")
     return {
         "firm": firm,
         "tier": tier,
         "practice": practice,
         "region": region,
         "status": status,
+        "location": location,
         "business": business,
         "query": query,
         "all_cols": all_cols,
@@ -498,13 +513,16 @@ def _filter_widgets(model: dict) -> dict:
 
 def render_leads(model: dict) -> None:
     if st.session_state.pop("clear_research_filters", False):
-        for key in ("firm", "tier", "practice", "region", "status"):
+        for key in ("firm", "tier", "practice", "region", "status", "research_location"):
             st.session_state[key] = "All"
         st.session_state["query"] = ""
     live = live_leads(model)
     filters = _filter_widgets(model)
     business = filters["business"]
-    chosen = filter_leads(live, **{key: filters[key] for key in ("firm", "tier", "practice", "region", "status", "business", "query")})
+    chosen = filter_leads(
+        live,
+        **{key: filters[key] for key in ("firm", "tier", "practice", "region", "status", "business", "query", "location")},
+    )
     st.caption(
         f"{len(chosen)} of {len(live)} live series "
         f"({sum(1 for row in model['drops'] if row['active'])} in Archive)."
@@ -520,7 +538,7 @@ def render_leads(model: dict) -> None:
             st.rerun()
         return
     if filters["all_cols"]:
-        records = lead_records(chosen, business)
+        records = lead_records(chosen, business, location=filters["location"])
         front = list(COMPACT_RESEARCH_COLUMNS)
         rest = [name for name in records[0] if name not in front] if records else []
         show = pd.DataFrame(records)[front + rest]
@@ -530,7 +548,8 @@ def render_leads(model: dict) -> None:
                 {
                     "Company": lead["company"],
                     "Series": lead["name"],
-                    "Contact": _contact_line(lead["contacts"][business]),
+                    "Contact": _contact_line(lead["contacts"][business], with_location=False),
+                    "Location": join_locations(lead.get("people"), filters["location"]),
                     "Contact stage": _stage_cell(lead, business),
                     "Pipeline": lead["pipeline"][business]["stage"],
                     "Next expected": format_date(lead["next_p"], lead["next_p_precision"]),
@@ -552,6 +571,8 @@ def render_leads(model: dict) -> None:
                 width=(
                     190
                     if name == "Contact stage"
+                    else "large"
+                    if name == "Location"
                     else "small"
                     if name in {"Tier", "Pipeline", "Next expected"}
                     else "medium"
@@ -570,8 +591,12 @@ def render_leads(model: dict) -> None:
 
 
 def render_pipeline(model: dict) -> None:
-    business = st.selectbox("Business", BUSINESSES, key="business")
-    live = live_leads(model)
+    business_col, location_col = st.columns(2)
+    with business_col:
+        business = st.selectbox("Business", BUSINESSES, key="business")
+    with location_col:
+        location = st.selectbox("Location", list(LOCATION_OPTIONS), key="desk_location")
+    live = [lead for lead in live_leads(model) if matches_any_bucket(lead_buckets(lead), location)]
     counts = {stage: 0 for stage in STAGES}
     for lead in live:
         counts[lead["pipeline"][business]["stage"]] += 1
@@ -597,7 +622,8 @@ def render_pipeline(model: dict) -> None:
                 "Series": lead["name"],
                 "Tier": lead["tier_label"],
                 "Next expected": format_date(lead["next_p"], lead["next_p_precision"]),
-                "Contact (Weevr)": _contact_line(lead["contacts"]["Weevr"]),
+                "Contact (Weevr)": _contact_line(lead["contacts"]["Weevr"], with_location=False),
+                "Location": join_locations(lead.get("people"), location),
                 "Contact stage": _stage_cell(lead, business),
                 "Owner": lead["pipeline"][business]["owner"] or "",
             }
@@ -644,6 +670,7 @@ def render_contact_people(rows: list[dict]) -> None:
                     "Next edition": format_date(row.get("next_on")),
                     "Last study": row["last_study"],
                     "Found": row["found"],
+                    "Location": row.get("location_label") or "",
                 }
                 for row in rows
             ]
@@ -655,17 +682,21 @@ def render_contact_people(rows: list[dict]) -> None:
 
 def render_people(model: dict) -> None:
     firms = ["All", *sorted({person["company"] for person in model["people"]})]
-    c1, c2, c3 = st.columns(3)
+    c1, c2, c3, c4 = st.columns(4)
     with c1:
         firm = st.selectbox("Firm", firms, key="people_firm")
     with c2:
-        query = st.text_input("Search", placeholder="Name or title", key="people_query")
+        location = st.selectbox("Location", list(LOCATION_OPTIONS), key="people_location")
     with c3:
+        query = st.text_input("Search", placeholder="Name or title", key="people_query")
+    with c4:
         multi = st.toggle("3+ series only", key="people_multi")
     needle = query.strip().lower()
     tagged = []
     for person in model.get("contact_people") or []:
         if firm != "All" and person["company"] != firm:
+            continue
+        if not matches_any_bucket([person.get("location_bucket")], location):
             continue
         if multi and not person["flag"]:
             continue
@@ -804,6 +835,7 @@ def render_exports(model: dict) -> None:
         "practice": st.session_state.get("practice", "All"),
         "region": st.session_state.get("region", "All"),
         "status": st.session_state.get("status", "All"),
+        "location": st.session_state.get("research_location", "All"),
         "business": st.session_state.get("business", "Weevr"),
         "query": st.session_state.get("query", ""),
     }
@@ -811,9 +843,9 @@ def render_exports(model: dict) -> None:
     business = filters["business"]
     st.caption(
         f"Current view: {len(chosen)} leads for {business}, using the filters on Research "
-        f"({filters['firm']}, {filters['tier']}, {filters['practice']}, {filters['region']}, {filters['status']})."
+        f"({filters['firm']}, {filters['tier']}, {filters['practice']}, {filters['region']}, {filters['status']}, {filters['location']})."
     )
-    current = pd.DataFrame(lead_records(chosen, business))
+    current = pd.DataFrame(lead_records(chosen, business, location=filters["location"]))
     sheets = everything_sheets(model)
     sales = {name: sheets[name] for name in ("Pipeline", "Archive", "Contact log") if name in sheets}
     if "Contact log" not in sales:

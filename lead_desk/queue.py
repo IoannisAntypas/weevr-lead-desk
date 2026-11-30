@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from lead_desk.location import bucket_matches, location_label, person_location
 from lead_desk.logic import (
     format_date,
     group_label,
@@ -192,6 +193,7 @@ def build_queue(model: dict, business: str) -> dict:
         drafts = _weevr_drafts(covered)
         also = [lead.get("name") or "" for lead, _person in active[1:]]
         quiet = [lead.get("name") or "" for lead, _person in covered if not _active_series(lead)]
+        location = person_location(hook_person, [person for _lead, person in covered])
         cards.append(
             {
                 "key": f"{key[1]}:{key[0]}",
@@ -252,6 +254,9 @@ def build_queue(model: dict, business: str) -> dict:
                 "urgency_label": (hook_lead.get("urgency") or {}).get("label") or "",
                 "company_name": hook_lead.get("company") or "",
                 "contact_group": normalize_group(hook_person.get("contact_group")),
+                "location": location,
+                "location_bucket": (location or {}).get("location_bucket"),
+                "location_label": location_label(location),
                 "weevr_drafts": drafts,
                 "do_not_send": any(is_do_not_send(item.get("draft_notes")) for item in drafts),
             }
@@ -387,6 +392,7 @@ def filter_cards(
     stage: str = "All",
     owner: str = "All",
     query: str = "",
+    location="All",
 ) -> list[dict]:
     needle = query.strip().lower()
     chosen = []
@@ -401,6 +407,8 @@ def filter_cards(
         if owner == "Unassigned" and card_owner:
             continue
         if owner not in {"All", "Unassigned"} and card_owner != owner:
+            continue
+        if not bucket_matches(card.get("location_bucket"), location):
             continue
         if needle:
             hay = " ".join(
@@ -449,6 +457,7 @@ COMPACT_RESEARCH_COLUMNS = (
     "Company",
     "Series",
     "Contact",
+    "Location",
     "Contact stage",
     "Pipeline",
     "Next expected",
@@ -510,6 +519,13 @@ def row_label(card: dict, today: date | None = None) -> str:
         [
             card.get("name") or "Unnamed",
             card.get("firm") or "",
+        ]
+    )
+    place = (card.get("location_label") or "").strip()
+    if place:
+        parts.append(place)
+    parts.extend(
+        [
             stage_label(card.get("stage")),
             next_step_line(card, when),
         ]

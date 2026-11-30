@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from lead_desk.location import lead_buckets, location_label, matches_any_bucket, person_location, stamp_locations
 from lead_desk.logic import (
     BUSINESSES,
     group_label,
@@ -48,6 +49,7 @@ def _pipeline_view(row: dict | None) -> dict:
 
 def build_model(desk: dict, today: date | None = None) -> dict:
     today = today or date.today()
+    locations = stamp_locations(desk)
     companies = {row["company_id"]: row for row in desk["companies"]}
     locks = locks_from_contacts(desk["contact_log"], today)
     stage_by_key = {}
@@ -135,6 +137,7 @@ def build_model(desk: dict, today: date | None = None) -> dict:
             label = group_label(item.get("contact_group"))
             if label not in groups:
                 groups.append(label)
+        location = person_location(titled, members)
         people_rows.append(
             {
                 "key": key,
@@ -157,6 +160,9 @@ def build_model(desk: dict, today: date | None = None) -> dict:
                 "contact_stage": stage_by_key.get((titled["company_id"], person_name_key(titled["name"])), 0),
                 "linkedin_url": next((item.get("linkedin_url") for item in members if item.get("linkedin_url")), ""),
                 "person_ids": [item["person_id"] for item in members],
+                "location": location,
+                "location_bucket": (location or {}).get("location_bucket"),
+                "location_label": location_label(location),
             }
         )
     people_rows.sort(key=lambda item: (-item["count"], item["name"]))
@@ -171,6 +177,7 @@ def build_model(desk: dict, today: date | None = None) -> dict:
         "variants": list(desk.get("variants") or []),
         "companies": list(companies.values()),
         "contact_people": contact_people(desk, london_today()),
+        "locations": locations,
     }
 
 
@@ -188,6 +195,7 @@ def filter_leads(
     status: str = "All",
     business: str = "Weevr",
     query: str = "",
+    location="All",
 ) -> list[dict]:
     needle = query.strip().lower()
     chosen = []
@@ -202,6 +210,8 @@ def filter_leads(
             continue
         if status != "All" and lead["status_label"] != status:
             continue
+        if not matches_any_bucket(lead_buckets(lead), location):
+            continue
         if needle:
             contact = lead["contacts"].get(business)
             hay = " ".join(
@@ -212,6 +222,7 @@ def filter_leads(
                     (lead["study"] or {}).get("key_finding") or "",
                     contact["name"] if contact else "",
                     " ".join(person["name"] for person in lead["people"]),
+                    " ".join(location_label(person.get("location")) for person in lead["people"]),
                 ]
             ).lower()
             if needle not in hay:

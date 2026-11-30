@@ -158,7 +158,13 @@ def _init_filters() -> None:
     st.session_state.setdefault("outreach_query", "")
     st.session_state.setdefault("pipe_stage", "New")
     st.session_state.setdefault("people_firm", "All")
+    st.session_state.setdefault("people_location", "All")
     st.session_state.setdefault("people_query", "")
+    st.session_state.setdefault("prospects_location", "All")
+    st.session_state.setdefault("research_location", "All")
+    st.session_state.setdefault("outreach_location", "All")
+    st.session_state.setdefault("desk_location", "All")
+    st.session_state.setdefault("g3-pipe-location", "All")
     st.session_state.setdefault("people_multi", False)
     st.session_state.setdefault("archive_kind", "All")
     st.session_state.setdefault("archive_reason", "All")
@@ -319,18 +325,19 @@ def _show_view(view, model, g2_desk, g2_error, user_name, save) -> None:
     """One page per view. Prospects and Archive do not fall through to Exports."""
     today = london_today()
     study_index = _study_index(model)
+    locations = model.get("locations") or {}
     if view == "Prospects":
         render_prospects(model.get("contact_people") or [], g2_desk, user_name, today, study_index)
     elif view == "Hidden":
-        render_hidden_archive(user_name, g2_desk)
+        render_hidden_archive(user_name, g2_desk, locations)
     elif view in ("Today", "Pipeline", "Pilot") and g2_error:
         st.error("Task cards could not be loaded. Nothing was written. " + g2_error)
     elif view == "Today" and g2_desk is not None:
-        render_today_page(g2_desk, user_name, today, save, study_index, _prepared_for(g2_desk))
+        render_today_page(g2_desk, user_name, today, save, study_index, _prepared_for(g2_desk), locations)
         st.caption(preview_nudge(g2_desk, user_name, today))
         st.caption("Nudge preview only. Not scheduled and not sent.")
     elif view == "Pipeline" and g2_desk is not None:
-        render_pipeline_page(g2_desk, user_name)
+        render_pipeline_page(g2_desk, user_name, locations)
     elif view == "Pilot" and g2_desk is not None:
         render_pilot_page(g2_desk)
     elif view == "How we work":
