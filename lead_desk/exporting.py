@@ -8,6 +8,7 @@ from datetime import date, datetime, timezone
 
 import pandas as pd
 
+from lead_desk.location import join_locations
 from lead_desk.logic import format_date, group_label, is_author, sample_text, stage_label
 from lead_desk.model import how_often
 
@@ -30,7 +31,7 @@ def _authors(lead: dict) -> str:
     return "; ".join(parts)
 
 
-def lead_records(leads: list[dict], business: str) -> list[dict]:
+def lead_records(leads: list[dict], business: str, location="All") -> list[dict]:
     rows = []
     for lead in leads:
         contact = lead["contacts"].get(business)
@@ -59,6 +60,7 @@ def lead_records(leads: list[dict], business: str) -> list[dict]:
                 "Edition": format_date((study or {}).get("p_date"), (study or {}).get("date_precision")),
                 "Cuts missing": (study or {}).get("cuts_missing") or "",
                 "Contact": contact["name"] if contact else "",
+                "Location": join_locations(lead.get("people"), location),
                 "Title": (contact or {}).get("title") or "",
                 "Group": group_label(contact.get("contact_group")) if contact else "",
                 "Contact stage": "" if not contact else stage_label((lead.get("contact_stages") or {}).get(business) or 0),

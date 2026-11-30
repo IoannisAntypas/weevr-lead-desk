@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from lead_desk.location import location_label, stamp_locations
 from lead_desk.logic import format_date, normalize_group, parse_date
 
 LAPSE_REASON = "Lapsed (auto)"
@@ -11,6 +12,7 @@ LAPSE_REASON = "Lapsed (auto)"
 
 def lapsed_series(desk: dict, today: date, query: str = "") -> list[dict]:
     """Series with an active Lapsed (auto) drop. Search matches firm or series name."""
+    stamp_locations(desk)
     companies = {row["company_id"]: row for row in desk.get("companies") or []}
     series_by_id = {row["series_id"]: row for row in desk.get("series") or []}
     last_edition: dict = {}
@@ -55,6 +57,9 @@ def lapsed_series(desk: dict, today: date, query: str = "") -> list[dict]:
                     "company": firm,
                     "study": findings.get(series_id) or "",
                     "linkedin_url": person.get("linkedin_url") or "",
+                    "location": person.get("location"),
+                    "location_bucket": (person.get("location") or {}).get("location_bucket"),
+                    "location_label": location_label(person.get("location")),
                 }
             )
         people.sort(key=lambda item: (item["name"].casefold(), item.get("person_id") or 0))

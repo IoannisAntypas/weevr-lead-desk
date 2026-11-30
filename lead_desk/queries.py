@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from sqlalchemy import text
 
+from lead_desk.location import stamp_locations
+
 
 def fetch_all(conn, sql: str, params: dict | None = None) -> list[dict]:
     result = conn.execute(text(sql), params or {})
@@ -11,7 +13,7 @@ def fetch_all(conn, sql: str, params: dict | None = None) -> list[dict]:
 
 
 def load_desk(conn) -> dict:
-    return {
+    desk = {
         "companies": fetch_all(conn, "SELECT * FROM companies ORDER BY name"),
         "series": fetch_all(conn, "SELECT * FROM series ORDER BY name"),
         "studies": fetch_all(conn, "SELECT * FROM studies ORDER BY p_date, study_id"),
@@ -22,6 +24,14 @@ def load_desk(conn) -> dict:
             FROM people p
             JOIN companies c ON c.company_id = p.company_id
             ORDER BY p.name, p.person_id
+            """,
+        ),
+        "person_location": fetch_all(
+            conn,
+            """
+            SELECT person_id, location_bucket, country, location_text, source_url, evidence, checked_at
+            FROM person_location
+            ORDER BY person_id
             """,
         ),
         "opportunities": fetch_all(conn, "SELECT * FROM opportunities ORDER BY opp_id"),
@@ -48,6 +58,8 @@ def load_desk(conn) -> dict:
             """,
         ),
     }
+    desk["locations"] = stamp_locations(desk)
+    return desk
 
 
 def audit_for_series(conn, series_id: int) -> list[dict]:

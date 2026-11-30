@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
+from lead_desk.location import location_label, person_location, stamp_locations
 from lead_desk.logic import LONDON, format_date, normalize_group, parse_date, person_key, person_name_key
 
 
@@ -98,6 +99,7 @@ def contact_people(desk: dict, today: date) -> list[dict]:
     A below-threshold, dropped, or auto-lapsed series is not their Contact now series.
     This function does not write and does not start anyone.
     """
+    stamp_locations(desk)
     companies = {row["company_id"]: row for row in desk.get("companies") or []}
     series_by_id = {row["series_id"]: row for row in desk.get("series") or []}
     runs = {_as_int(row.get("run_id")): row for row in desk.get("runs") or []}
@@ -158,6 +160,7 @@ def contact_people(desk: dict, today: date) -> list[dict]:
             continue
         chosen = min(options, key=_option_key)
         person = chosen["person"]
+        location = person_location(person, members)
         company_id = person.get("company_id")
         company = (
             person.get("company_name")
@@ -197,6 +200,9 @@ def contact_people(desk: dict, today: date) -> list[dict]:
                 "ranked": chosen["ranked"],
                 "flag": len(series_ids) >= 3,
                 "series_count": len(series_ids),
+                "location": location,
+                "location_bucket": (location or {}).get("location_bucket"),
+                "location_label": location_label(location),
             }
         )
     rows.sort(key=_row_key)

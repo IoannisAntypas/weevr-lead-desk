@@ -91,6 +91,15 @@ OPPORTUNITY_COLS = [
 SOURCE_COLS = ["source_id", "company_id", "url", "type", "practice", "region", "works", "last_read"]
 LOG_COLS = ["log_id", "date", "company", "url", "message"]
 META_COLS = ["key", "value"]
+LOCATION_COLS = [
+    "person_id",
+    "location_bucket",
+    "country",
+    "location_text",
+    "source_url",
+    "evidence",
+    "checked_at",
+]
 
 DATE_COLS = {
     "census_date",
@@ -313,6 +322,7 @@ def load_radar_sqlite(path: str | Path) -> dict[str, list[dict]]:
             "series": _load(conn, "series", SERIES_COLS),
             "studies": _load(conn, "studies", STUDY_COLS) if "studies" in names else [],
             "people": _load(conn, "people", PEOPLE_COLS) if "people" in names else [],
+            "person_location": _load(conn, "person_location", LOCATION_COLS) if "person_location" in names else [],
             "opportunities": _load_opportunities(conn) if "opportunities" in names else [],
             "sources": _load(conn, "sources", SOURCE_COLS) if "sources" in names else [],
             "log": _load(conn, "log", LOG_COLS) if "log" in names else [],
@@ -345,7 +355,7 @@ def write_schema_sqlite(path: str | Path, data: dict, schema_path: str | Path | 
     conn = sqlite3.connect(target)
     try:
         conn.executescript(schema.read_text())
-        for table in ("companies", "sources", "series", "studies", "people", "opportunities", "contact_log", "meta", "log"):
+        for table in ("companies", "sources", "series", "studies", "people", "person_location", "opportunities", "contact_log", "meta", "log"):
             rows = data.get(table) or []
             if not rows:
                 continue
@@ -374,6 +384,21 @@ def write_radar_sqlite(path: str | Path, data: dict) -> None:
         _insert_table(conn, "series", SERIES_COLS, data.get("series") or [])
         _insert_table(conn, "studies", STUDY_COLS, data.get("studies") or [])
         _insert_table(conn, "people", PEOPLE_COLS, data.get("people") or [])
+        if "person_location" in data:
+            conn.executescript(
+                """
+                CREATE TABLE person_location (
+                    person_id INTEGER PRIMARY KEY,
+                    location_bucket TEXT NOT NULL,
+                    country TEXT,
+                    location_text TEXT,
+                    source_url TEXT,
+                    evidence TEXT,
+                    checked_at TEXT NOT NULL
+                );
+                """
+            )
+            _insert_table(conn, "person_location", LOCATION_COLS, data.get("person_location") or [])
         _insert_opportunities(conn, data.get("opportunities") or [])
         _insert_contact_log(conn, data.get("contact_log") or [])
         conn.commit()

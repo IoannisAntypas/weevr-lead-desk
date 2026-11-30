@@ -27,6 +27,7 @@ from lead_desk.g3_logic import (
     why_line,
 )
 from lead_desk.g3_nudge import nudge_for, sunday_summary
+from lead_desk.location import LOCATION_OPTIONS, bucket_matches, location_label
 from lead_desk.lint_badge import show_lint_badge
 import lint
 
@@ -84,46 +85,22 @@ def _wkey(section: str, prospect, task, part: str) -> str:
     return f"g3-{section}-p{prospect.prospect_id}-t{task.task_id}-{part}"
 
 
-def render_today_page(desk: Desk, user_name: str, on: date, save, study_index=None, prepared=None) -> None:
-    _phone_style()
-    if st.button("How we work", key="g3-how-link", width="stretch"):
-        st.session_state.pending_nav = "How we work"
-        st.rerun()
-    panels = visible_panels(contact_panels(desk, user_name, on))
-    other = other_founder(user_name) or "the other founder"
-    with _panel(f"Do now ({len(panels['do_now'])})"):
-        if not panels["do_now"]:
-            st.caption("Nothing overdue.")
-        for prospect, task in panels["do_now"]:
-            _row(desk, prospect, task, on, user_name, save, study_index, prepared, "now", overdue=True)
-    with _panel(f"Do today ({len(panels['do_today'])})"):
-        if not panels["do_today"]:
-            st.caption("Nothing due.")
-        for prospect, task in panels["do_today"]:
-            _row(desk, prospect, task, on, user_name, save, study_index, prepared, "today", overdue=False)
-    with _panel(f"Coming up this week ({len(panels['coming_up'])})"):
-        if not panels["coming_up"]:
-            st.caption("Nothing in the next 7 days.")
-        for prospect, task in panels["coming_up"]:
-            _coming_row(desk, prospect, task, on, user_name, save, study_index, prepared, "week")
-    with _panel(f"Replies ({len(panels['replies'])})"):
-        if not panels["replies"]:
-            st.caption(REPLIES_EMPTY)
-        for prospect, task in panels["replies"]:
-            _row(desk, prospect, task, on, user_name, save, study_index, prepared, "replies", overdue=False)
-    with _panel(f"Waiting on {other} ({len(panels['waiting'])})"):
-        if not panels["waiting"]:
-            st.caption("Nothing waiting.")
-        for prospect, task in panels["waiting"]:
-            _waiting_row(prospect, task)
+def card_location(prospect, locations: dict | None) -> str:
+    """Live location for a card. Missing rows stay blank."""
+    if not locations or getattr(prospect, "person_id", None) is None:
+        return ""
+    return location_label(locations.get(prospect.person_id))
 
 
-def render_pipeline_page(desk: Desk, user_name: str) -> None:
-    _phone_style()
-    owners = ["All", "Yiannis", "Gurpreet"]
-    batches = ["All", *sorted({item.batch for item in desk.prospects if item.batch})]
-    owner = st.selectbox("Owner", owners, key="g3-pipe-owner")
-    batch = st.selectbox("Batch", batches or ["All"], key="g3-pipe-batch")
+def _prospect_bucket(prospect, locations: dict | None) -> str | None:
+    if not locations or getattr(prospect, "person_id", None) is None:
+        return None
+    row = locations.get(prospect.person_id) or {}
+    return row.get("location_bucket")
+
+
+def pipeline_choice(desk: Desk, *, owner: str = "All", batch: str = "All", location="All", locations: dict | None = None) -> list:
+    """Prospects for the Pipeline columns, after the owner, batch, and location filters."""
     chosen = []
     for prospect in desk.prospects:
         tasks = desk.tasks_for(prospect)
@@ -134,7 +111,58 @@ def render_pipeline_page(desk: Desk, user_name: str) -> None:
                 continue
         if owner != "All" and tasks and not any(task.owner == owner for task in tasks):
             continue
+        if not bucket_matches(_prospect_bucket(prospect, locations), location):
+            continue
         chosen.append((prospect, tasks))
+    return chosen
+
+
+def render_today_page(desk: Desk, user_name: str, on: date, save, study_index=None, prepared=None, locations=None) -> None:
+    _phone_style()
+    if st.button("How we work", key="g3-how-link", width="stretch"):
+        st.session_state.pending_nav = "How we work"
+        st.rerun()
+    panels = visible_panels(contact_panels(desk, user_name, on))
+    other = other_founder(user_name) or "the other founder"
+    with _panel(f"Do now ({len(panels['do_now'])})"):
+        if not panels["do_now"]:
+            st.caption("Nothing overdue.")
+        for prospect, task in panels["do_now"]:
+            _row(desk, prospect, task, on, user_name, save, study_index, prepared, "now", locations, overdue=True)
+    with _panel(f"Do today ({len(panels['do_today'])})"):
+        if not panels["do_today"]:
+            st.caption("Nothing due.")
+        for prospect, task in panels["do_today"]:
+            _row(desk, prospect, task, on, user_name, save, study_index, prepared, "today", locations, overdue=False)
+    with _panel(f"Coming up this week ({len(panels['coming_up'])})"):
+        if not panels["coming_up"]:
+            st.caption("Nothing in the next 7 days.")
+        for prospect, task in panels["coming_up"]:
+            _coming_row(desk, prospect, task, on, user_name, save, study_index, prepared, "week", locations)
+    with _panel(f"Replies ({len(panels['replies'])})"):
+        if not panels["replies"]:
+            st.caption(REPLIES_EMPTY)
+        for prospect, task in panels["replies"]:
+            _row(desk, prospect, task, on, user_name, save, study_index, prepared, "replies", locations, overdue=False)
+    with _panel(f"Waiting on {other} ({len(panels['waiting'])})"):
+        if not panels["waiting"]:
+            st.caption("Nothing waiting.")
+        for prospect, task in panels["waiting"]:
+            _waiting_row(prospect, task, locations)
+
+
+def render_pipeline_page(desk: Desk, user_name: str, locations=None) -> None:
+    _phone_style()
+    owners = ["All", "Yiannis", "Gurpreet"]
+    batches = ["All", *sorted({item.batch for item in desk.prospects if item.batch})]
+    owner_col, batch_col, location_col = st.columns(3)
+    with owner_col:
+        owner = st.selectbox("Owner", owners, key="g3-pipe-owner")
+    with batch_col:
+        batch = st.selectbox("Batch", batches or ["All"], key="g3-pipe-batch")
+    with location_col:
+        location = st.selectbox("Location", list(LOCATION_OPTIONS), key="g3-pipe-location")
+    chosen = pipeline_choice(desk, owner=owner, batch=batch, location=location, locations=locations)
     for column in PIPELINE_COLUMNS:
         st.markdown(f"**{column}**")
         rows = [(prospect, tasks) for prospect, tasks in chosen if pipeline_column(prospect, tasks) == column]
@@ -147,6 +175,9 @@ def render_pipeline_page(desk: Desk, user_name: str) -> None:
             when = format_due(nxt.due_on) if nxt and nxt.due_on else ""
             who = nxt.owner if nxt else ""
             st.markdown(f"{prospect.name} · {prospect.batch}")
+            place = card_location(prospect, locations)
+            if place:
+                st.caption(place)
             if strip:
                 st.caption(strip)
             st.caption(line)
@@ -202,25 +233,29 @@ def _panel(title: str):
     return box
 
 
-def _waiting_row(prospect, task) -> None:
-    company = prospect.company or "No company"
+def _task_caption(prospect, task, locations) -> str:
     due = format_due(task.due_on) if task.due_on else "no date"
-    st.markdown(f"**{prospect.name}** · {company}")
-    st.caption(f"{task.step} · {task.channel} · Due {due}")
+    parts = [card_location(prospect, locations), task.step, task.channel, f"Due {due}"]
+    return " · ".join(part for part in parts if part)
 
 
-def _coming_row(desk, prospect, task, on, user_name, save, study_index, prepared, section) -> None:
+def _waiting_row(prospect, task, locations=None) -> None:
     company = prospect.company or "No company"
-    due = format_due(task.due_on) if task.due_on else "no date"
     st.markdown(f"**{prospect.name}** · {company}")
-    st.caption(f"{task.step} · {task.channel} · Due {due}")
+    st.caption(_task_caption(prospect, task, locations))
+
+
+def _coming_row(desk, prospect, task, on, user_name, save, study_index, prepared, section, locations=None) -> None:
+    company = prospect.company or "No company"
+    st.markdown(f"**{prospect.name}** · {company}")
+    st.caption(_task_caption(prospect, task, locations))
     note = handoff_note(desk, prospect, task)
     if note:
         st.info(note)
-    _open_or_card(desk, prospect, task, on, user_name, save, study_index, prepared, section)
+    _open_or_card(desk, prospect, task, on, user_name, save, study_index, prepared, section, locations)
 
 
-def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save, study_index=None, prepared=None, section: str = "card") -> None:
+def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save, study_index=None, prepared=None, section: str = "card", locations=None) -> None:
     def key(part: str) -> str:
         return _wkey(section, prospect, task, part)
 
@@ -230,6 +265,9 @@ def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save, stu
         st.rerun()
     company = prospect.company or "No company"
     st.subheader(f"{prospect.name} · {company} · {task.step} · {task.channel}")
+    place = card_location(prospect, locations)
+    if place:
+        st.caption(place)
     if task.due_on:
         st.caption(f"Due {format_due(task.due_on)}")
     if desk.is_overdue(task, on):
@@ -412,24 +450,23 @@ def _versions(desk: Desk, task) -> dict:
     return found
 
 
-def _row(desk, prospect, task, on, user_name, save, study_index, prepared, section, *, overdue: bool) -> None:
+def _row(desk, prospect, task, on, user_name, save, study_index, prepared, section, locations=None, *, overdue: bool) -> None:
     company = prospect.company or "No company"
-    due = format_due(task.due_on) if task.due_on else "no date"
     prefix = "Do now · " if overdue else ""
     st.markdown(f"**{prefix}{prospect.name}** · {company}")
-    st.caption(f"{task.step} · {task.channel} · Due {due}")
+    st.caption(_task_caption(prospect, task, locations))
     facts = _facts(prospect, study_index)
     st.caption(f"Why: {_why(facts)}")
     st.caption("Opener: study")
     note = handoff_note(desk, prospect, task)
     if note:
         st.info(note)
-    _open_or_card(desk, prospect, task, on, user_name, save, study_index, prepared, section)
+    _open_or_card(desk, prospect, task, on, user_name, save, study_index, prepared, section, locations)
 
 
-def _open_or_card(desk, prospect, task, on, user_name, save, study_index, prepared, section) -> None:
+def _open_or_card(desk, prospect, task, on, user_name, save, study_index, prepared, section, locations=None) -> None:
     if st.session_state.get("g3_open") == task.task_id:
-        _render_card(desk, prospect, task, user_name, on, save, study_index, prepared, section)
+        _render_card(desk, prospect, task, user_name, on, save, study_index, prepared, section, locations)
     elif st.button("Open card", key=_wkey(section, prospect, task, "open"), width="stretch"):
         st.session_state.g3_open = task.task_id
         st.rerun()

@@ -11,6 +11,7 @@ from lint import lint_draft
 from lead_desk.actions import apply_outreach_touch, clear_snooze, save_linkedin_draft, snooze_outreach
 from lead_desk.db import get_engine, recycle_engine
 from lead_desk.lint_badge import show_lint_badge
+from lead_desk.location import LOCATION_OPTIONS
 from lead_desk.logic import CONTACT_STAGES, format_date, linkedin_href, london_today, stage_label
 from lead_desk.variants import (
     VARIANT_LABELS,
@@ -144,6 +145,7 @@ def _clear_filters() -> None:
         ("outreach_tier", "All"),
         ("outreach_stage", "All"),
         ("outreach_owner", "All"),
+        ("outreach_location", "All"),
         ("outreach_query", ""),
         ("outreach_focus", None),
     ):
@@ -171,7 +173,7 @@ def _filters(cards: list[dict]) -> dict:
             st.session_state[key] = "All"
     hidden = sum(
         1
-        for key in ("outreach_firm", "outreach_tier", "outreach_owner")
+        for key in ("outreach_firm", "outreach_tier", "outreach_owner", "outreach_location")
         if st.session_state.get(key, "All") not in ("All", None)
     )
     left, mid, right = st.columns([3, 1.3, 1.1])
@@ -187,14 +189,24 @@ def _filters(cards: list[dict]) -> dict:
     with right:
         business = st.selectbox("Business", ["Weevr", "Arachne"], key="business")
     with st.expander(f"Filters ({hidden})" if hidden else "Filters"):
-        firm_col, tier_col, owner_col = st.columns(3)
+        firm_col, tier_col, owner_col, location_col = st.columns(4)
         with firm_col:
             firm = st.selectbox("Firm", firms, key="outreach_firm")
         with tier_col:
             tier = st.selectbox("Tier", tiers, key="outreach_tier")
         with owner_col:
             owner = st.selectbox("Owner", owners, key="outreach_owner")
-    return {"firm": firm, "tier": tier, "stage": stage, "owner": owner, "query": query, "business": business}
+        with location_col:
+            location = st.selectbox("Location", list(LOCATION_OPTIONS), key="outreach_location")
+    return {
+        "firm": firm,
+        "tier": tier,
+        "stage": stage,
+        "owner": owner,
+        "location": location,
+        "query": query,
+        "business": business,
+    }
 
 
 def _attach_variants(cards: list[dict], model: dict) -> None:
@@ -452,7 +464,11 @@ def _open_card(card: dict, today: date) -> None:
         if view.get("do_not_send"):
             st.badge("Do not send", color="red")
         title = view["title"] or "No title"
-        st.caption(f"{view['firm']} · {title}")
+        place = (view.get("location_label") or "").strip()
+        caption = f"{view['firm']} · {title}"
+        if place:
+            caption = f"{caption} · {place}"
+        st.caption(caption)
         st.markdown(f"**Next:** {next_step_line(view, london_today())}")
         blocks = draft_blocks(card) if business == "Weevr" else []
         if blocks:
@@ -594,7 +610,10 @@ def render_outreach(model: dict) -> None:
     if filters["business"] != business:
         built = build_queue(model, filters["business"])
     _attach_variants(built["cards"], model)
-    cards = filter_cards(built["cards"], **{key: filters[key] for key in ("firm", "tier", "stage", "owner", "query")})
+    cards = filter_cards(
+        built["cards"],
+        **{key: filters[key] for key in ("firm", "tier", "stage", "owner", "query", "location")},
+    )
     today = built["today"]
     due = followups_due(cards, today)
     _counts(cards, due, built["needs_contact"], today)

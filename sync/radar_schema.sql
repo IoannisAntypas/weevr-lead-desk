@@ -80,6 +80,16 @@ CREATE TABLE opportunities (
   linkedin_note TEXT
 );
 
+CREATE TABLE person_location (
+  person_id INTEGER PRIMARY KEY REFERENCES people(person_id),
+  location_bucket TEXT NOT NULL CHECK (location_bucket IN ('US','UK','EU','Other','Unclear')),
+  country TEXT,
+  location_text TEXT,
+  source_url TEXT,
+  evidence TEXT,
+  checked_at TEXT NOT NULL
+);
+
 CREATE TABLE contact_log (
   contact_id INTEGER PRIMARY KEY,
   name TEXT,
