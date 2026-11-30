@@ -48,6 +48,7 @@ def test_migrate_via_neon_http(db_url):
         "004_opportunity_notes.sql",
         "005_dm_variants.sql",
         "006_variant_choice.sql",
+        "008_hidden_people.sql",
     ]
     assert calls and all("queries" in payload for payload in calls)
     with psycopg.connect(db_url) as conn:

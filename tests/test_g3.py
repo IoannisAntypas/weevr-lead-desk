@@ -76,7 +76,9 @@ def test_how_we_work_file_is_shown_as_stored():
     assert "Not accepted by day 5" not in text
     assert "written from the study we collected" in text
     assert "W3" not in text
-    assert text.strip().endswith("4. Agree next week's 10 prospects.")
+    assert text.strip().endswith("4. Agree who to add next week.")
+    assert "10 prospects" not in text
+    assert "Add starts the sequence immediately" in text
 
 
 def test_today_screen_renders_the_handoff_for_yiannis():

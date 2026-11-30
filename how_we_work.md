@@ -3,7 +3,7 @@
 Lead Desk is our shared to-do list. Gurpreet does LinkedIn, Yiannis does email. Every prospect gets the same short sequence, and each step is a task card for one of us. When you tap Sent, the next step goes to the other person.
 
 ## Every morning (10 minutes)
-1. Open Today and work through Do today, top to bottom.
+1. Open Prospects, add who you want to Contact now, then work Contact now's Do today, top to bottom.
 2. On each card: read the history, check the draft, fix anything that's off, send it yourself, then tap Sent.
 3. Got a reply, even a no? Tap Reply straight away. It stops the sequence for both of us.
 4. Glance at Waiting on to see what the other person owes today.
@@ -21,7 +21,7 @@ Lead Desk is our shared to-do list. Gurpreet does LinkedIn, Yiannis does email. 
 Every message is written from the study we collected for that prospect. There is no separate sequence for people who have already seen us.
 
 ## Before a prospect starts (30 seconds)
-Open their LinkedIn profile and fill in the card:
+Add starts the sequence immediately, so check before you click Add. Open their LinkedIn profile and note:
 - anyone we both know (check the mutual connections line)
 - anything we did together (an event, a past employer)
 - anything that just changed for them (new role, launch, recent post)
@@ -39,4 +39,4 @@ The draft opens with the best of these. If none apply, it uses their study.
 1. Open Pilot: which openers, steps and versions get replies?
 2. Read the week's replies. What made them answer?
 3. Drop the weakest version and write one new one.
-4. Agree next week's 10 prospects.
+4. Agree who to add next week.
