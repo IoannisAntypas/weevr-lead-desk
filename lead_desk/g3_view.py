@@ -66,7 +66,7 @@ def render_today_page(desk: Desk, user_name: str, on: date, save) -> None:
     if not theirs:
         st.caption("Nothing waiting.")
     for prospect, task in theirs:
-        st.caption(f"{prospect.name} · {task.step} · {task.owner} · due {format_due(task.due_on)}")
+        _row(desk, prospect, task, on, user_name, save, overdue=desk.is_overdue(task, on))
     with st.expander("Coming up", expanded=False):
         upcoming = coming_up(desk, user_name, on)
         if not upcoming:
@@ -77,10 +77,11 @@ def render_today_page(desk: Desk, user_name: str, on: date, save) -> None:
             st.markdown(label)
             if note:
                 st.info(note)
-            if st.button("Open", key=f"g3-up-{task.task_id}", width="stretch"):
+            if st.session_state.get("g3_open") == task.task_id:
+                _render_card(desk, prospect, task, user_name, on, save)
+            elif st.button("Open", key=f"g3-up-{task.task_id}", width="stretch"):
                 st.session_state.g3_open = task.task_id
                 st.rerun()
-    _open_card(desk, user_name, on, save)
 
 
 def render_pipeline_page(desk: Desk, user_name: str) -> None:
@@ -147,6 +148,10 @@ def render_pilot_page(desk: Desk) -> None:
 
 def render_how_we_work() -> None:
     _phone_style()
+    from lead_desk.logic import london_today
+    from lead_desk.prospects_view import render_timing_tags
+
+    render_timing_tags(london_today())
     st.markdown(how_we_work_text())
 
 
@@ -157,18 +162,7 @@ def render_sunday_page(candidates: list[dict] | None = None) -> None:
     st.text(sunday_summary(candidates or []))
 
 
-def _open_card(desk: Desk, user_name: str, on: date, save) -> None:
-    task_id = st.session_state.get("g3_open")
-    if task_id is None:
-        return
-    found = None
-    for prospect in desk.prospects:
-        for task in desk.tasks_for(prospect):
-            if task.task_id == task_id:
-                found = (prospect, task)
-    if found is None:
-        return
-    prospect, task = found
+def _render_card(desk: Desk, prospect, task, user_name: str, on: date, save) -> None:
     st.divider()
     company = prospect.company or "No company"
     st.subheader(f"{prospect.name} · {company} · {task.step} · {task.channel}")
@@ -384,7 +378,9 @@ def _row(desk, prospect, task, on, user_name, save, *, overdue: bool) -> None:
     if strip:
         st.caption(strip)
     st.caption(line)
-    if st.button("Open card", key=f"g3-open-{task.task_id}", width="stretch"):
+    if st.session_state.get("g3_open") == task.task_id:
+        _render_card(desk, prospect, task, user_name, on, save)
+    elif st.button("Open card", key=f"g3-open-{task.task_id}", width="stretch"):
         st.session_state.g3_open = task.task_id
         st.rerun()
 

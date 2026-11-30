@@ -3,7 +3,7 @@
 Lead Desk is our shared to-do list. Gurpreet does LinkedIn, Yiannis does email. Every prospect gets the same short sequence, and each step is a task card for one of us. When you tap Sent, the next step goes to the other person.
 
 ## Every morning (10 minutes)
-1. Open Today and work through Do today, top to bottom.
+1. Open Prospects, add who you want to Contact now, then work Contact now's Do today, top to bottom.
 2. On each card: read the history, check the draft, fix anything that's off, send it yourself, then tap Sent.
 3. Got a reply, even a no? Tap Reply straight away. It stops the sequence for both of us.
 4. Glance at Waiting on to see what the other person owes today.

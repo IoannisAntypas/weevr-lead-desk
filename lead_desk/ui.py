@@ -26,10 +26,10 @@ from lead_desk.g3_view import (
 from lead_desk.logic import london_today
 from lead_desk.outreach_view import render_ab_results, render_outreach
 from lead_desk.quality_view import render_quality
+from lead_desk.prospects_view import render_hidden_archive, render_prospects
 from lead_desk.views import (
     render_archive,
     render_audit,
-    render_contact_people,
     render_exports,
     render_leads,
     render_people,
@@ -37,13 +37,14 @@ from lead_desk.views import (
     render_today,
 )
 
-MAIN_VIEWS = ["Today", "Pipeline", "Pilot"]
+MAIN_VIEWS = ["Prospects", "Today", "Pipeline", "Hidden"]
 MORE_VIEWS = [
     "Research",
     "Outreach",
     "Desk pipeline",
     "Radar today",
     "People",
+    "Pilot",
     "Archive",
     "Exports",
     "Audit",
@@ -52,6 +53,12 @@ MORE_VIEWS = [
     "How we work",
     "Sunday draft",
 ]
+NAV_LABELS = {
+    "Prospects": "Prospects",
+    "Today": "Contact now",
+    "Pipeline": "Pipeline",
+    "Hidden": "Archive",
+}
 VIEW_ALIASES = {"Leads": "Research"}
 
 
@@ -143,7 +150,7 @@ def _init_filters() -> None:
     st.session_state.setdefault("business", "Weevr")
     st.session_state.setdefault("query", "")
     st.session_state.setdefault("all_cols", False)
-    st.session_state.setdefault("view", "Today")
+    st.session_state.setdefault("view", "Prospects")
     st.session_state.setdefault("outreach_firm", "All")
     st.session_state.setdefault("outreach_tier", "All")
     st.session_state.setdefault("outreach_stage", "All")
@@ -208,11 +215,11 @@ def main() -> None:
     if pending in MAIN_VIEWS + MORE_VIEWS:
         st.session_state.view = pending
         st.session_state.main_nav = pending if pending in MAIN_VIEWS else None
-    view = st.session_state.get("view") or "Today"
+    view = st.session_state.get("view") or "Prospects"
     if view not in MAIN_VIEWS + MORE_VIEWS:
-        view = "Today"
+        view = "Prospects"
         st.session_state.view = view
-    if "main_nav" not in st.session_state:
+    if st.session_state.get("main_nav") not in MAIN_VIEWS:
         st.session_state.main_nav = view if view in MAIN_VIEWS else None
     nav, more = st.columns([5, 1.1])
     with nav:
@@ -221,11 +228,7 @@ def main() -> None:
             options=MAIN_VIEWS,
             key="main_nav",
             required=False,
-            format_func=lambda name: {
-                "Today": "Contact now",
-                "Pipeline": "Pipeline",
-                "Pilot": "Pilot",
-            }[name],
+            format_func=lambda name: NAV_LABELS[name],
             label_visibility="collapsed",
             width="stretch",
         )
@@ -246,7 +249,10 @@ def main() -> None:
             if st.button(f"People ({people_count})", key="more-people", width="stretch"):
                 st.session_state.pending_nav = "People"
                 st.rerun()
-            if st.button(f"Archive ({archive_count})", key="more-archive", width="stretch"):
+            if st.button("Pilot", key="more-pilot", width="stretch"):
+                st.session_state.pending_nav = "Pilot"
+                st.rerun()
+            if st.button(f"Series archive ({archive_count})", key="more-archive", width="stretch"):
                 st.session_state.pending_nav = "Archive"
                 st.rerun()
             if st.button("Exports & runs", key="more-exports", width="stretch"):
@@ -270,14 +276,15 @@ def main() -> None:
     if picked in MAIN_VIEWS and picked != view:
         st.session_state.view = picked
         st.rerun()
-    view = st.session_state.get("view") or "Today"
+    view = st.session_state.get("view") or "Prospects"
     more_labels = {
         "Research": "Research",
         "Outreach": "Outreach",
         "Desk pipeline": "Desk pipeline",
         "Radar today": "Radar today",
         "People": "People",
-        "Archive": "Archive",
+        "Pilot": "Pilot",
+        "Archive": "Series archive",
         "Exports": "Exports & runs",
         "Audit": "Audit",
         "Quality": "Data quality",
@@ -305,8 +312,10 @@ def main() -> None:
         if g2_desk.advance(london_today(), by=founder_name_safe(user_name) or "Lead Desk"):
             _save_g2()
 
-    if view == "Today":
-        render_contact_people(model.get("contact_people") or [])
+    if view == "Prospects":
+        render_prospects(model.get("contact_people") or [], g2_desk, user_name, london_today())
+    elif view == "Hidden":
+        render_hidden_archive(user_name)
     if view in ("Today", "Pipeline", "Pilot") and g2_error:
         st.error("Task cards could not be loaded. Nothing was written. " + g2_error)
     elif view == "Today" and g2_desk is not None:
