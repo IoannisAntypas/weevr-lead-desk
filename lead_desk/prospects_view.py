@@ -145,7 +145,7 @@ def _inspect(row: dict, study_index) -> None:
     from lead_desk.g3_view import render_study_panel
     from lead_desk.study_panel import facts_for_series
 
-    render_study_panel(facts_for_series(study_index, row.get("series_id")))
+    render_study_panel(facts_for_series(study_index, row.get("series_id")), f"inspect-{row.get('person_key')}")
     if st.button("Close", key=f"inspect-close-{row.get('person_key')}", width="stretch"):
         st.session_state.inspect_key = None
         st.rerun()
