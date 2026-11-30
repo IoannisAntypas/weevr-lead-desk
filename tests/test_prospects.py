@@ -19,6 +19,19 @@ ROOT = Path(__file__).resolve().parents[1]
 TODAY = date(2026, 11, 29)
 
 
+def test_prospects_and_hidden_do_not_render_exports(monkeypatch):
+    import lead_desk.ui as ui
+
+    calls = []
+    monkeypatch.setattr(ui, "render_exports", lambda model: calls.append("exports"))
+    monkeypatch.setattr(ui, "render_prospects", lambda *args, **kwargs: calls.append("prospects"))
+    monkeypatch.setattr(ui, "render_hidden_archive", lambda *args, **kwargs: calls.append("hidden"))
+    ui._show_view("Prospects", {}, None, None, "Yiannis", lambda: None)
+    ui._show_view("Hidden", {}, None, None, "Yiannis", lambda: None)
+    assert calls == ["prospects", "hidden"]
+    assert "exports" not in calls
+
+
 def test_timing_text_uses_the_live_window():
     start, end = timing_window(TODAY)
     assert start == date(2027, 1, 28)
@@ -27,6 +40,8 @@ def test_timing_text_uses_the_live_window():
     assert "Jan 28, 2027" in text
     assert "Apr 29, 2027" in text
     assert "never block Add to Contact now" in text
+    assert "listed alphabetically below" in text
+    assert "Contact now series that can be ranked" in text
     assert "series.next_p" in text
     assert "studies.p_date" in text
     assert next_study_tag(start, TODAY) == "Contact now"

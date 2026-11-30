@@ -43,6 +43,9 @@ def render_timing_tags(today: date | None = None) -> None:
 
 
 def render_prospects(rows: list[dict], desk: Desk | None, user_name: str, on: date) -> None:
+    notice = st.session_state.pop("added_notice", None)
+    if notice:
+        st.success(notice)
     render_timing_tags(on)
     with get_engine().connect() as conn:
         hidden = hidden_keys(conn)
@@ -135,5 +138,6 @@ def _add(row: dict, desk: Desk, user_name: str, on: date) -> None:
     except StartRefused as exc:
         st.error(str(exc))
         return
-    st.session_state.pending_nav = "Today"
+    name = row.get("name") or "This person"
+    st.session_state.added_notice = f"Added {name} to Contact now"
     st.rerun()

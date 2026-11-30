@@ -312,15 +312,21 @@ def main() -> None:
         if g2_desk.advance(london_today(), by=founder_name_safe(user_name) or "Lead Desk"):
             _save_g2()
 
+    _show_view(view, model, g2_desk, g2_error, user_name, _save_g2)
+
+
+def _show_view(view, model, g2_desk, g2_error, user_name, save) -> None:
+    """One page per view. Prospects and Archive do not fall through to Exports."""
+    today = london_today()
     if view == "Prospects":
-        render_prospects(model.get("contact_people") or [], g2_desk, user_name, london_today())
+        render_prospects(model.get("contact_people") or [], g2_desk, user_name, today)
     elif view == "Hidden":
         render_hidden_archive(user_name)
-    if view in ("Today", "Pipeline", "Pilot") and g2_error:
+    elif view in ("Today", "Pipeline", "Pilot") and g2_error:
         st.error("Task cards could not be loaded. Nothing was written. " + g2_error)
     elif view == "Today" and g2_desk is not None:
-        render_today_page(g2_desk, user_name, london_today(), _save_g2)
-        st.caption(preview_nudge(g2_desk, user_name, london_today()))
+        render_today_page(g2_desk, user_name, today, save)
+        st.caption(preview_nudge(g2_desk, user_name, today))
         st.caption("Nudge preview only. Not scheduled and not sent.")
     elif view == "Pipeline" and g2_desk is not None:
         render_pipeline_page(g2_desk, user_name)
@@ -348,7 +354,7 @@ def main() -> None:
         render_quality(model)
     elif view == "Results":
         render_ab_results(model)
-    else:
+    elif view == "Exports":
         render_exports(model)
 
 
