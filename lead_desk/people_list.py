@@ -46,6 +46,11 @@ def last_study_words(published: date | None, today: date) -> str:
     return _span_words(published, today, future=False)
 
 
+def person_key_text(name, company_id) -> str:
+    """The key stored on a person row and on prepared_drafts."""
+    return f"{company_id}|{person_name_key(name)}"
+
+
 def timing_window(today: date) -> tuple[date, date]:
     """Inclusive Contact now window: 60 days through 5 calendar months."""
     return today + timedelta(days=60), add_calendar_months(today, 5)
@@ -172,7 +177,7 @@ def contact_people(desk: dict, today: date) -> list[dict]:
         rows.append(
             {
                 "name": person.get("name") or "",
-                "person_key": f"{company_id}|{person_name_key(person.get('name'))}",
+                "person_key": person_key_text(person.get("name"), company_id),
                 "person_id": chosen.get("person_id"),
                 "person_ids": person_ids,
                 "company": company,

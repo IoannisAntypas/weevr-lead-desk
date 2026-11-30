@@ -402,6 +402,7 @@ def test_migration_sql_creates_only_the_six_tables_and_is_not_scheduled():
         "005_dm_variants.sql",
         "006_variant_choice.sql",
         "008_hidden_people.sql",
+        "009_prepared_drafts.sql",
     ]
     with pytest.raises(ApplyRefused, match="v2-dev"):
         review_g2_sql(apply=True, branch="production")

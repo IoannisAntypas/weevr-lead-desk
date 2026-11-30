@@ -105,6 +105,18 @@ def coming_up(desk: Desk, user_name: str, on: date) -> list[tuple[Prospect, Task
     return rows
 
 
+def contact_panels(desk: Desk, user_name: str, on: date) -> dict:
+    """Do now is overdue. Do today is due today and not overdue. Coming up is the next 7 days."""
+    due = do_today(desk, user_name, on)
+    return {
+        "do_now": [item for item in due if desk.is_overdue(item[1], on)],
+        "do_today": [item for item in due if not desk.is_overdue(item[1], on)],
+        "coming_up": coming_up(desk, user_name, on),
+        "replies": replies(desk, user_name),
+        "waiting": waiting_on(desk, user_name, on),
+    }
+
+
 def counts(desk: Desk, user_name: str, on: date) -> dict:
     today = do_today(desk, user_name, on)
     overdue = [item for item in today if desk.is_overdue(item[1], on)]

@@ -318,14 +318,15 @@ def main() -> None:
 def _show_view(view, model, g2_desk, g2_error, user_name, save) -> None:
     """One page per view. Prospects and Archive do not fall through to Exports."""
     today = london_today()
+    study_index = _study_index(model)
     if view == "Prospects":
-        render_prospects(model.get("contact_people") or [], g2_desk, user_name, today)
+        render_prospects(model.get("contact_people") or [], g2_desk, user_name, today, study_index)
     elif view == "Hidden":
         render_hidden_archive(user_name, g2_desk)
     elif view in ("Today", "Pipeline", "Pilot") and g2_error:
         st.error("Task cards could not be loaded. Nothing was written. " + g2_error)
     elif view == "Today" and g2_desk is not None:
-        render_today_page(g2_desk, user_name, today, save)
+        render_today_page(g2_desk, user_name, today, save, study_index, _prepared_for(g2_desk))
         st.caption(preview_nudge(g2_desk, user_name, today))
         st.caption("Nudge preview only. Not scheduled and not sent.")
     elif view == "Pipeline" and g2_desk is not None:
@@ -356,6 +357,22 @@ def _show_view(view, model, g2_desk, g2_error, user_name, save) -> None:
         render_ab_results(model)
     elif view == "Exports":
         render_exports(model)
+
+
+def _study_index(model: dict) -> dict:
+    from lead_desk.study_panel import study_index_from_model
+
+    return study_index_from_model(model)
+
+
+def _prepared_for(desk: Desk) -> dict:
+    from lead_desk.db import get_engine
+    from lead_desk.people_list import person_key_text
+    from lead_desk.prepared import load_prepared
+
+    keys = [person_key_text(prospect.name, prospect.company_id) for prospect in desk.prospects]
+    with get_engine().connect() as conn:
+        return load_prepared(conn, keys)
 
 
 def _g2_desk(engine) -> tuple[Desk | None, str | None]:
