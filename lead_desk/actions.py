@@ -652,13 +652,17 @@ def save_linkedin_draft(
     return after
 
 
-def materialize_auto_lapses(conn, today: date | None = None) -> int:
-    """Archive series whose next edition is more than six months overdue.
+AUTO_LAPSE_DAYS = 180
 
-    A series that was restored is left alone, because a drop row already exists.
+
+def materialize_auto_lapses(conn, today: date | None = None) -> int:
+    """Archive series whose next edition is more than 180 days overdue.
+
+    A restored series is left alone. Ending the drop keeps the row and records
+    who restored it, and this query skips any series that already has a drop row.
     """
     today = today or date.today()
-    cutoff = today - timedelta(days=180)
+    cutoff = today - timedelta(days=AUTO_LAPSE_DAYS)
     rows = conn.execute(
         text(
             """

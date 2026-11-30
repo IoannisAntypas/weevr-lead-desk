@@ -6,13 +6,16 @@ from datetime import date
 
 import streamlit as st
 
+from lead_desk.actions import AUTO_LAPSE_DAYS, restore_entity
 from lead_desk.add_person import add_person_to_contact_now
 from lead_desk.db import get_engine
 from lead_desk.g2_engine import Desk, StartRefused
 from lead_desk.g3_view import founder_name_safe
 from lead_desk.hidden import hidden_keys, hidden_rows, hide_person, unhide_person
+from lead_desk.lapsed import lapsed_series
 from lead_desk.logic import format_date, london_today
 from lead_desk.people_list import timing_tags_text
+from lead_desk.queries import load_desk
 
 
 def started_person_ids(desk: Desk | None) -> set:
@@ -84,14 +87,13 @@ def render_prospects(rows: list[dict], desk: Desk | None, user_name: str, on: da
         _prospect_row(row, desk, user_name, on)
 
 
-def render_hidden_archive(user_name: str) -> None:
-    st.subheader("Archive")
+def render_hidden_archive(user_name: str, desk: Desk | None = None) -> None:
+    st.subheader("Hidden people")
     st.caption("Hidden from Prospects. Unhide puts them back. Nothing here is started.")
     with get_engine().connect() as conn:
         rows = hidden_rows(conn)
     if not rows:
         st.caption("No one is hidden.")
-        return
     for row in rows:
         label = row.get("name") or "Unnamed"
         if row.get("company"):
@@ -107,6 +109,7 @@ def render_hidden_archive(user_name: str) -> None:
                 with get_engine().begin() as conn:
                     unhide_person(conn, row["person_key"])
                 st.rerun()
+    render_lapsed_series(user_name, desk)
 
 
 def _prospect_row(row: dict, desk: Desk | None, user_name: str, on: date) -> None:
@@ -140,4 +143,67 @@ def _add(row: dict, desk: Desk, user_name: str, on: date) -> None:
         return
     name = row.get("name") or "This person"
     st.session_state.added_notice = f"Added {name} to Contact now"
+    st.rerun()
+
+
+def render_lapsed_series(user_name: str, desk: Desk | None) -> None:
+    """Auto-lapsed series. Add and Restore run only when a button is clicked."""
+    st.subheader("Lapsed series")
+    st.caption(
+        f"Series more than {AUTO_LAPSE_DAYS} days past the expected next edition. "
+        "Restore ends that auto-lapse. Add starts a person only when you click."
+    )
+    notice = st.session_state.pop("lapsed_notice", None)
+    if notice:
+        st.success(notice)
+    query = st.text_input("Search firm or series", key="lapsed_query")
+    on = london_today()
+    with get_engine().connect() as conn:
+        found = lapsed_series(load_desk(conn), on, query or "")
+    st.caption(f"{len(found)} series.")
+    if not found:
+        st.caption("No lapsed series.")
+        return
+    for row in found:
+        st.markdown(f"**{row['firm'] or 'No firm'} · {row['series']}**")
+        overdue = "unknown" if row["days_overdue"] is None else f"{row['days_overdue']} days overdue"
+        st.caption(f"Last edition {row['last_edition_text']} · Expected {row['next_text']} · {overdue}")
+        if st.button("Restore series", key=f"lapsed-restore-{row['drop_id']}", width="stretch"):
+            _restore(row)
+        with st.expander(f"People on {row['series']}"):
+            if not row["people"]:
+                st.caption("No people on this series.")
+            for person in row["people"]:
+                left, right = st.columns([3, 2])
+                with left:
+                    title = f" · {person['title']}" if person.get("title") else ""
+                    st.markdown(f"{person['name']}{title}")
+                    st.caption(person.get("role") or "")
+                with right:
+                    if st.button(
+                        "Add to Contact now",
+                        key=f"lapsed-add-{row['series_id']}-{person.get('person_id')}",
+                        width="stretch",
+                        disabled=desk is None,
+                    ):
+                        _add_from_archive(person, desk, user_name, on)
+
+
+def _restore(row: dict) -> None:
+    user = st.session_state.get("user") or {"email": "", "name": "Lead Desk"}
+    with get_engine().begin() as conn:
+        restore_entity(conn, user, int(row["drop_id"]))
+    st.session_state.lapsed_notice = f"Restored {row['series']}"
+    st.rerun()
+
+
+def _add_from_archive(person: dict, desk: Desk, user_name: str, on: date) -> None:
+    try:
+        with get_engine().begin() as conn:
+            add_person_to_contact_now(conn, desk, person, on, founder_name_safe(user_name))
+    except StartRefused as exc:
+        st.error(str(exc))
+        return
+    name = person.get("name") or "This person"
+    st.session_state.lapsed_notice = f"Added {name} to Contact now"
     st.rerun()
