@@ -19,7 +19,7 @@ def study_index_from_model(model: dict) -> dict:
 
 
 def study_facts(study: dict | None, landing_url: str | None = None) -> dict:
-    """One edition. Blank fields read Re-check requested. Partner None reads No partner."""
+    """One edition. Blank fields read Re-check requested. A missing partner reads No partner listed."""
     study = study or {}
 
     def field(value) -> str:
@@ -30,18 +30,10 @@ def study_facts(study: dict | None, landing_url: str | None = None) -> dict:
             return RECHECK
         return text
 
-    partner = study.get("partner")
-    if partner is not None and str(partner).strip().casefold() == "none":
-        partner_text = "No partner"
-    else:
-        partner_text = field(partner)
+    partner_text = _partner(study.get("partner"))
     sample_n = study.get("sample_n")
     sample_size = study.get("sample_size")
-    bits = []
-    if sample_n not in (None, ""):
-        bits.append(str(sample_n))
-    if sample_size not in (None, "") and str(sample_size).strip() and str(sample_size).strip() not in bits:
-        bits.append(str(sample_size).strip())
+    bits = _sample_bits(sample_n, sample_size)
     published = format_date(parse_date(study.get("p_date"))) if study.get("p_date") else ""
     url = (study.get("url") or "").strip() or (landing_url or "").strip()
     return {
@@ -57,6 +49,36 @@ def study_facts(study: dict | None, landing_url: str | None = None) -> dict:
         "published": published or RECHECK,
         "url": url,
     }
+
+
+def _partner(value) -> str:
+    if value is None:
+        return "No partner listed"
+    text = str(value).strip()
+    if not text or text.casefold() == "none":
+        return "No partner listed"
+    return text
+
+
+def _sample_bits(sample_n, sample_size) -> list[str]:
+    number = sample_n not in (None, "")
+    text = "" if sample_size in (None, "") else str(sample_size).strip()
+    if number and text and _same_count(sample_n, text):
+        return [text]
+    bits = []
+    if number:
+        bits.append(str(sample_n))
+    if text and text not in bits:
+        bits.append(text)
+    return bits
+
+
+def _same_count(sample_n, sample_size: str) -> bool:
+    digits = sample_size.replace(",", "").replace(" ", "")
+    try:
+        return int(digits) == int(sample_n)
+    except (TypeError, ValueError):
+        return False
 
 
 def facts_for_series(index: dict | None, series_id) -> dict:

@@ -42,14 +42,23 @@ def test_study_panel_reads_live_fields_and_blanks():
     )
     assert facts["name"] == "Fall report"
     assert facts["finding"] == "Spending held up."
-    assert facts["partner"] == "No partner"
+    assert facts["partner"] == "No partner listed"
     assert facts["cuts_missing"] == RECHECK
     assert facts["url"] == "https://northline.example/tracker"
-    assert "2000" in facts["sample"]
+    assert facts["sample"] == "2,000"
     empty = study_facts({}, None)
     assert empty["finding"] == RECHECK
     assert empty["published"] == RECHECK
     assert empty["url"] == ""
+
+
+def test_missing_partner_is_listed_and_matching_sample_shows_once():
+    for partner in (None, "", "None", "NONE", " none "):
+        assert study_facts({"partner": partner}, None)["partner"] == "No partner listed"
+    assert study_facts({"partner": "Acme"}, None)["partner"] == "Acme"
+    assert study_facts({"markets": ""}, None)["markets"] == RECHECK
+    assert study_facts({"sample_n": 1200, "sample_size": "1,200"}, None)["sample"] == "1,200"
+    assert study_facts({"sample_n": 1200, "sample_size": "800"}, None)["sample"] == "1200 · 800"
 
 
 def test_inspect_starts_no_one(db_url):
