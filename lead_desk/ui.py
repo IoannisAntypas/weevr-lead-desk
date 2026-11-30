@@ -321,7 +321,7 @@ def _show_view(view, model, g2_desk, g2_error, user_name, save) -> None:
     if view == "Prospects":
         render_prospects(model.get("contact_people") or [], g2_desk, user_name, today)
     elif view == "Hidden":
-        render_hidden_archive(user_name)
+        render_hidden_archive(user_name, g2_desk)
     elif view in ("Today", "Pipeline", "Pilot") and g2_error:
         st.error("Task cards could not be loaded. Nothing was written. " + g2_error)
     elif view == "Today" and g2_desk is not None:

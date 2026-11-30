@@ -53,6 +53,8 @@ def timing_window(today: date) -> tuple[date, date]:
 
 def timing_tags_text(today: date) -> str:
     """Plain-English rules. The window is computed from ``today``, not a fixed date."""
+    from lead_desk.actions import AUTO_LAPSE_DAYS
+
     start, end = timing_window(today)
     return (
         "### How timing tags work\n\n"
@@ -79,7 +81,9 @@ def timing_tags_text(today: date) -> str:
         "then the more recent last published edition; then the series name. A "
         "below-threshold, dropped, or auto-lapsed series is not chosen as their Contact now series.\n\n"
         "The fields are the series next expected date (series.next_p), the last published "
-        "edition (studies.p_date), the series status, and active series drops."
+        "edition (studies.p_date), the series status, and active series drops.\n\n"
+        f"A series more than {AUTO_LAPSE_DAYS} days past its expected next date is "
+        "auto-archived to Archive, under Lapsed series, and can be restored there."
     )
 
 
